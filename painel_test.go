@@ -1,10 +1,10 @@
 package main
 
 import (
-	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -132,24 +132,100 @@ func TestAuth(t *testing.T) {
 }
 
 func TestCatalog(t *testing.T) {
-	var c []struct{ ID, Title, YAML, Icon string }
-	if err := json.Unmarshal(catalogJSON, &c); err != nil {
-		t.Fatal(err)
+	apps, skipped, err := parseCatalog(catalogJSON)
+	if err != nil || len(skipped) > 0 {
+		t.Fatal(err, skipped)
 	}
 	js, _ := os.ReadFile("web/app.js")
-	ph := regexp.MustCompile(`{{(\w+)}}`)
-	for _, a := range c {
-		if !reApp.MatchString(a.ID) {
-			t.Errorf("id inválido: %s", a.ID)
-		}
-		if !strings.Contains(string(js), "  "+a.Icon+": '") && !strings.Contains(string(js), " "+a.Icon+": '") {
+	for _, a := range apps {
+		if !strings.Contains(string(js), " "+a.Icon+": '") {
 			t.Errorf("%s: ícone %s não existe", a.ID, a.Icon)
 		}
-		for _, m := range ph.FindAllStringSubmatch(a.YAML, -1) {
-			if !strings.Contains("PORT DATA MEDIA SECRET TZ", m[1]) {
-				t.Errorf("%s: campo desconhecido %s", a.ID, m[1])
+		// Sem tela, sem porta para escolher; com porta escolhida, tem que haver tela.
+		if a.Port == 0 && strings.Contains(a.YAML, "{{PORT}}") {
+			t.Errorf("%s: usa PORT mas não informa a porta padrão", a.ID)
+		}
+		if a.Media != strings.Contains(a.YAML, "{{MEDIA}}") {
+			t.Errorf("%s: media não combina com o yaml", a.ID)
+		}
+		for _, f := range a.Fields {
+			if !strings.Contains(a.YAML, `"{{`+f.Key+`}}"`) {
+				t.Errorf("%s: o campo %s precisa aparecer entre aspas duplas no yaml", a.ID, f.Key)
 			}
 		}
+	}
+}
+
+func TestParseCatalogSkipsBadApps(t *testing.T) {
+	ok := `{"id":"bom","title":"Bom","category":"X","yaml":"a: {{PORT}}","arch":["amd64"]}`
+	apps, skipped, err := parseCatalog([]byte(`[` + ok + `,` + ok + `,
+		{"id":"../x","title":"a","category":"X","yaml":"a","arch":["amd64"]},
+		{"id":"campo","title":"a","category":"X","yaml":"{{NADA}}","arch":["amd64"]},
+		{"id":"link","title":"a","category":"X","yaml":"a","arch":["amd64"],"path":"@evil.com"},
+		{"id":"tipo","port":"oitenta"},
+		{"id":"futuro","format":99,"yaml":{"novo":true}}]`))
+	if err != nil || len(apps) != 1 || apps[0].ID != "bom" || len(skipped) != 6 {
+		t.Fatalf("%v %v %v", apps, skipped, err)
+	}
+	for _, b := range []string{``, `<html>`, `{}`, `[]`, `[{"id":"x"}]`} {
+		if _, _, err := parseCatalog([]byte(b)); err == nil {
+			t.Errorf("aceitou %q", b)
+		}
+	}
+}
+
+func TestCatalogRefresh(t *testing.T) {
+	list := func(id string) string {
+		return `[{"id":"` + id + `","title":"T","category":"X","yaml":"a","arch":["amd64"]}]`
+	}
+	body, code, hits304 := list("um"), 200, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tag := `"` + strings.ReplaceAll(body[:min(len(body), 20)], `"`, "") + `"`
+		if code == 200 && r.Header.Get("If-None-Match") == tag {
+			hits304++
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("ETag", tag)
+		w.WriteHeader(code)
+		io.WriteString(w, body)
+	}))
+	file := t.TempDir() + "/catalog.json"
+	first := func(c *catalog) string { return c.apps[0].ID }
+
+	c := newCatalog(file, srv.URL)
+	if len(c.apps) < 2 {
+		t.Fatal("deveria começar com a lista interna")
+	}
+	if _, err := c.get(nil); err != nil || first(c) != "um" {
+		t.Fatalf("não buscou a lista: %v %s", err, first(c))
+	}
+	if err := c.refresh(t.Context()); err != nil || hits304 != 1 {
+		t.Errorf("deveria aproveitar o ETag: %v, %d", err, hits304)
+	}
+	for _, bad := range []struct {
+		code int
+		body string
+	}{{500, list("x")}, {200, "<html>"}, {200, "[]"}, {200, strings.Repeat(" ", maxCatalog+1)}} {
+		code, body = bad.code, bad.body
+		if err := c.refresh(t.Context()); err == nil || first(c) != "um" || c.err == "" {
+			t.Errorf("lista ruim (%d) substituiu a boa", bad.code)
+		}
+	}
+	srv.Close()
+	// Sem rede, reabrir usa a cópia em disco.
+	if d := newCatalog(file, srv.URL); first(d) != "um" || d.updated.IsZero() {
+		t.Error("não usou a cópia em disco")
+	}
+	// Outro endereço, busca desligada ou outra versão do painel: usa a interna.
+	if first(newCatalog(file, "http://outro")) == "um" || first(newCatalog(file, "off")) == "um" {
+		t.Error("usou a cópia de outro endereço")
+	}
+	old := version
+	version = "nova"
+	defer func() { version = old }()
+	if first(newCatalog(file, srv.URL)) == "um" {
+		t.Error("depois de atualizar o painel, uma cópia velha escondeu a lista nova")
 	}
 }
 

@@ -18,6 +18,9 @@ const ICONS = {
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   flow: 'M4 9h5v6H4zM15 4h5v5h-5zM15 15h5v5h-5zM9 12h3M15 6.500h-3v11h3',
   git: 'M7 8v8M17 11c0 3-5 2-9 4M7 4a2 2 0 100 4 2 2 0 000-4zM7 16a2 2 0 100 4 2 2 0 000-4zM17 7a2 2 0 100 4 2 2 0 000-4z',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9h.01', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z',
+  book: 'M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', tv: 'M4 7h16v12H4zM8 3l4 4 4-4',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3', code: 'M8 7l-5 5 5 5M16 7l5 5-5 5', chat: 'M4 5h16v11H10l-5 4v-4H4z',
   play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', restart: 'M20 12a8 8 0 11-2.500-5.800M20 3v5h-5',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', logs: 'M5 6h14M5 10h14M5 14h9M5 18h9', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14',
 };
@@ -144,7 +147,7 @@ function follow({ job }, okText, after) {
 }
 
 // ---- telas ----
-let route = 'inicio', timer, seq = 0, info = {}, catalog;
+let route = 'inicio', timer, seq = 0, info = {};
 const PAGES = {
   inicio: ['Início', 'grid', home, 5], loja: ['Loja', 'store', store, 0], docker: ['Docker', 'box', dockerPage, 6],
   discos: ['Discos', 'disk', disks, 10], ajustes: ['Ajustes', 'gear', settings, 0],
@@ -182,7 +185,7 @@ function tile(name, meta = {}, small) {
   const color = /^#[0-9a-f]{6}$/i.test(meta.color) ? meta.color : HUES[n % HUES.length];
   return h('div', { class: 'tile' + (small ? ' s' : ''), style: { background: color }, 'aria-hidden': 'true' }, ICONS[meta.icon] ? icon(meta.icon) : (meta.title || name)[0].toUpperCase());
 }
-const appURL = (port) => `http://${location.hostname}:${port}`;
+const appURL = (port, path = '') => `http://${location.hostname}:${port}${path}`;
 
 function appState(a, cs) {
   const mine = cs.filter((c) => c.project === a.name), on = mine.filter((c) => c.state === 'running').length;
@@ -199,7 +202,7 @@ async function home() {
   const pts = cpu.map((v, i) => `${((i / (cpu.length - 1)) * 100).toFixed(1)} ${(42 - v * 0.4).toFixed(1)}`).join('L');
   const vols = ds.flatMap((d) => d.parts.filter((p) => p.total && p.size > 2e9).map((p) => ({ ...p, d })));
   const card = (name, meta, st, port, more) => h('div', { class: 'card app' + (st[2] ? '' : ' off') }, tile(name, meta),
-    port && st[2] ? h('a', { class: 'open cut', href: appURL(port), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
+    port && st[2] ? h('a', { class: 'open cut', href: appURL(port, meta.path), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
     h('span', { class: 'state ' + st[0] }, st[1]), h('div', { class: 'more' }, more));
   return [h('div', { class: 'home' },
     h('div', { class: 'stack' },
@@ -227,7 +230,7 @@ async function manage(name) {
   const title = a.meta.title || name;
   const d = modal({
     title, cancel: 'Fechar', body: h('div', { class: 'stack' }, a.meta.note && h('p', { class: 'note' }, a.meta.note),
-      h('div', { class: 'row' }, on && a.meta.port > 0 && h('a', { class: 'btn main', href: appURL(a.meta.port), target: '_blank', rel: 'noopener' }, 'Abrir'),
+      h('div', { class: 'row' }, on && a.meta.port > 0 && h('a', { class: 'btn main', href: appURL(a.meta.port, a.meta.path), target: '_blank', rel: 'noopener' }, 'Abrir'),
         on ? [run('Parar', 'stop', 'Aplicativo parado.'), run('Reiniciar', 'restart', 'Aplicativo reiniciado.')] : run('Ligar', 'start', 'Aplicativo ligado.'), run('Atualizar', 'update', 'Aplicativo atualizado.')),
       h('div', {}, mine.map((c) => h('div', { class: 'item' }, h('div', {}, h('b', {}, c.name), h('div', { class: 'facts' }, h('span', { class: 'state ' + (c.state === 'running' ? 'on' : '') }, c.status))), btn('Ver logs', () => logs(c))))),
       a.meta.data && h('p', { class: 'small muted' }, 'Dados em ', h('code', {}, a.meta.data)),
@@ -247,43 +250,55 @@ async function logs(c) {
 }
 
 // ---- loja ----
-let query = '';
+let query = '', category = '';
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 async function store() {
-  const apps = await get('apps'); catalog ??= await get('catalog'); info = await get('system');
-  const box = h('div', { class: 'store' });
+  const [apps, cat, sys] = await Promise.all([get('apps'), get('catalog'), get('system')]); info = sys;
+  const cats = [...new Set(cat.apps.map((c) => c.category))].sort((a, b) => a.localeCompare(b));
+  if (!cats.includes(category)) category = '';
+  const box = h('div', { class: 'store' }), chips = h('div', { class: 'row', role: 'group', 'aria-label': 'Categorias', style: { gap: '6px' } });
   const draw = () => {
-    const q = query.toLowerCase(), found = catalog.filter((c) => (c.title + c.category + c.desc).toLowerCase().includes(q));
+    [...chips.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === category)));
+    const q = plain(query), found = cat.apps.filter((c) => (!category || c.category === category) && plain(`${c.title} ${c.category} ${c.desc}`).includes(q));
     box.replaceChildren(...(found.length ? found.map((c) => {
       const has = apps.some((a) => a.name === c.id), fits = c.arch.includes(info.arch);
       return h('div', { class: 'card offer' }, tile(c.id, c, true), h('div', {}, h('h3', {}, c.title), h('p', { class: 'small muted' }, c.category)), h('p', { style: { gridColumn: '1 / -1' } }, c.desc),
         h('div', { style: { gridColumn: '1 / -1' } }, btn(has ? 'Instalado' : fits ? 'Instalar' : 'Sem versão para este processador', () => installCatalog(c), '', { disabled: has || !fits })));
     }) : [h('p', { class: 'muted' }, 'Nada encontrado. Você pode usar um docker-compose próprio.')]));
   };
+  chips.append(...['', ...cats].map((c) => btn(c || 'Todos', () => { category = c; draw(); }, 'chip', { 'data-c': c })));
   draw();
-  return [head('Loja', 'Escolha um aplicativo ou use o seu docker-compose.', btn([icon('plus'), 'Usar meu docker-compose'], installCustom)),
-    h('p', {}, h('input', { type: 'search', placeholder: 'Buscar aplicativo', 'aria-label': 'Buscar aplicativo', value: query, style: { maxWidth: '360px', marginBottom: '18px' }, oninput: (e) => { query = e.target.value; draw(); } })), box];
+  const when = cat.updated && new Date(cat.updated).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const origin = !cat.remote ? 'Lista que veio com o painel.' : cat.error ? `Não consegui falar com o GitHub. Mostrando a lista ${when ? 'de ' + when : 'que veio com o painel'}.` : when ? `Lista conferida no GitHub em ${when}.` : 'Buscando a lista no GitHub.';
+  return [head('Loja', `${cat.apps.length} aplicativos, ou use o seu docker-compose.`, btn([icon('plus'), 'Usar meu docker-compose'], installCustom)),
+    h('div', { class: 'stack', style: { marginBottom: '18px' } },
+      h('input', { type: 'search', placeholder: 'Buscar aplicativo', 'aria-label': 'Buscar aplicativo', value: query, style: { maxWidth: '360px' }, oninput: (e) => { query = e.target.value; draw(); } }), chips), box,
+    h('div', { class: 'row small muted', style: { marginTop: '18px' } }, h('span', {}, origin), cat.remote && btn('Atualizar lista', act(() => post('catalog/refresh'), 'Lista atualizada')))];
 }
 const slashPath = (v) => { v = v.trim().replace(/\/+$/, ''); if (!/^\/[^\s:"'\\$]+$/.test(v)) throw new Error('use uma pasta começando com /, sem espaços, aspas, dois-pontos ou $'); return v; };
 async function installCatalog(c) {
-  const fixed = !c.yaml.includes('{{PORT}}');
+  const fixed = !c.yaml.includes('{{PORT}}'), hasData = c.yaml.includes('{{DATA}}');
   let free = c.port, ds = [];
-  try { if (!fixed) free = (await get('ports/free?start=' + c.port)).port; ds = await get('storage'); } catch { /* usa o padrão */ }
+  try { if (!fixed && c.port) free = (await get('ports/free?start=' + c.port)).port; ds = await get('storage'); } catch { /* usa o padrão */ }
   const mounts = ds.flatMap((d) => d.parts).flatMap((p) => p.mounts).filter((m) => /^\/(mnt|media)\//.test(m));
   const port = field('Porta de acesso', { type: 'number', min: 1, max: 65535, value: free, required: true, disabled: fixed }, free !== c.port ? `A porta padrão ${c.port} está ocupada, sugerimos ${free}.` : null);
   const data = field('Pasta dos dados', { value: '/srv/painel/' + c.id, required: true }, 'Configurações e banco de dados do aplicativo.');
   const media = c.media && field('Pasta dos seus arquivos', { value: mounts[0] || '/srv/painel/arquivos', required: true, list: 'pastas' }, mounts.length ? 'Discos montados: ' + mounts.join(', ') : 'Pode ser a pasta de um disco montado, como /mnt/filmes.');
+  const extra = (c.fields || []).map((f) => ({ key: f.key, ...field(f.label + (f.optional ? ' (opcional)' : ''), { ...(f.options ? { tag: 'select', options: f.options } : { type: f.type === 'password' ? 'password' : 'text', spellcheck: 'false', autocomplete: f.type === 'password' ? 'new-password' : 'off' }), value: f.value || f.options?.[0][0] || '', required: !f.optional }, f.hint) }));
+  // Os campos entram no yaml entre aspas duplas, e o Compose trata $ como variável.
+  const quoted = (v) => JSON.stringify(v.trim()).slice(1, -1).replaceAll('$', '$$$$');
   const secret = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
-  const build = () => { const v = { PORT: port.input.value, DATA: slashPath(data.input.value), MEDIA: media ? slashPath(media.input.value) : '', SECRET: secret, TZ: tz }; return c.yaml.replace(/{{(\w+)}}/g, (_, k) => v[k]); };
+  const build = () => { const v = { PORT: port.input.value, DATA: hasData ? slashPath(data.input.value) : '', MEDIA: media ? slashPath(media.input.value) : '', SECRET: secret, TZ: tz, ...Object.fromEntries(extra.map((f) => [f.key, quoted(f.input.value)])) }; return c.yaml.replace(/{{(\w+)}}/g, (_, k) => v[k]); };
   const yaml = h('textarea', { spellcheck: 'false', 'aria-label': 'docker-compose.yml' }); let touched = false; yaml.addEventListener('input', () => { touched = true; });
   const sync = () => { if (!touched) try { yaml.value = build(); } catch { /* campo incompleto */ } };
-  [port, data, media].filter(Boolean).forEach((f) => f.input.addEventListener('input', () => { touched = false; sync(); })); sync();
+  [port, data, media, ...extra].filter(Boolean).forEach((f) => f.input.addEventListener('input', () => { touched = false; sync(); })); sync();
   modal({
-    title: 'Instalar ' + c.title, action: 'Instalar', body: h('div', { class: 'stack' }, c.note && h('p', { class: 'note' }, c.note), port.el, data.el, media?.el, h('details', {}, h('summary', {}, 'Avançado: ver e editar o docker-compose'), yaml)),
+    title: 'Instalar ' + c.title, action: 'Instalar', body: h('div', { class: 'stack' }, c.note && h('p', { class: 'note' }, c.note), extra.map((f) => f.el), c.port > 0 && port.el, hasData && data.el, media?.el, h('details', {}, h('summary', {}, 'Avançado: ver e editar o docker-compose'), yaml)),
     onsubmit: async () => {
       if (!touched) yaml.value = build();
-      const meta = { title: c.title, icon: c.icon, color: c.color, note: c.note, port: +port.input.value, data: c.yaml.includes('{{DATA}}') ? slashPath(data.input.value) : '' };
-      follow(await post('apps', { name: c.id, yaml: yaml.value, meta }), c.title + ' instalado. Alguns aplicativos levam um minuto para abrir.');
+      const meta = { title: c.title, icon: c.icon, color: c.color, note: c.note, port: c.port && +port.input.value, path: c.path, data: hasData ? slashPath(data.input.value) : '' };
+      follow(await post('apps', { name: c.id, yaml: yaml.value, meta }), c.title + ' instalado. ' + (c.port ? 'Alguns aplicativos levam um minuto para abrir.' : 'Ele não tem tela: confira os logs para ver se está funcionando.'));
     },
   });
 }
