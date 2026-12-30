@@ -117,7 +117,7 @@ function drawList(box, redraw, fail) {
       return h('div', { class: 'fr' + (c.checked ? ' on' : '') + (clip?.move && clip.paths.includes(join(cur, e.name)) ? ' cutting' : '') }, c, h('span', { class: 'fi', style: { color } }, icon(ic)),
         h('button', { type: 'button', class: 'fname cut', title: e.link ? `${e.name} → ${e.link}` : e.name, onclick: () => openEntry(e) }, e.name, e.link && h('span', { class: 'muted small' }, ' (atalho)')),
         h('span', { class: 'fs num' }, e.type === 'dir' ? '' : size(e.size)), h('span', { class: 'fm num' }, date(e.mtime)), h('span', { class: 'fo cut', title: `${e.owner}:${e.group} ${rwx(e.mode)}` }, e.owner));
-    })), all.length > limit && h('div', { class: 'row more' }, btn(`Mostrar mais (${all.length - limit} restantes)`, () => { limit += 1000; redraw(); })));
+    })), all.length > limit && h('div', { class: 'row morefiles' }, btn(`Mostrar mais (${all.length - limit} restantes)`, () => { limit += 1000; redraw(); })));
   [...box.childNodes].forEach((n) => n.nodeType === 3 && n.remove());
 }
 
