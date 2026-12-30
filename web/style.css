@@ -76,6 +76,9 @@ label.c{display:flex;gap:10px;align-items:flex-start}label.c input{width:18px;he
 pre{margin:0;background:#0d1719;color:#d5e3e3;padding:14px;border-radius:10px;overflow:auto;max-height:50vh;min-height:120px;white-space:pre-wrap;overflow-wrap:anywhere}
 summary{cursor:pointer;font-weight:550}
 
+.term{height:calc(100dvh - 170px);min-height:260px;background:#0d1719;border-radius:var(--radius);padding:12px;overflow:hidden}
+.note[hidden]{display:none}
+
 dialog{border:0;border-radius:18px;padding:0;background:var(--panel);color:var(--text);width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 40px);box-shadow:0 20px 60px #0006}
 dialog.wide{width:min(860px,calc(100vw - 24px))}dialog::backdrop{background:#0a1517a6}
 dialog form{padding:22px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
@@ -91,6 +94,7 @@ code{font:.92em ui-monospace,Menlo,Consolas,monospace;background:var(--soft);pad
   nav{position:fixed;inset:auto 0 0 0;height:auto;flex-direction:row;justify-content:space-around;background:var(--panel);border-top:1px solid var(--line);padding:6px;z-index:5}
   .brand{display:none}nav button{flex-direction:column;gap:2px;font-size:.72rem;padding:6px 8px}nav button[aria-current]{background:none;box-shadow:none;color:var(--accent)}nav .end{margin:0}
   .item{grid-template-columns:minmax(0,1fr)}.apps{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}.store{grid-template-columns:minmax(0,1fr)}
+  .term{height:calc(100dvh - 220px);padding:8px}
   #toasts{bottom:80px}
 }
 

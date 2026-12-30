@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -150,7 +151,9 @@ func (u *linuxUser) canDocker(socket string) bool {
 	}
 	fi, err := os.Stat(socket)
 	if err != nil {
-		return false
+		// Docker parado ou não instalado: vale o grupo, para o aviso certo aparecer.
+		g, err := user.LookupGroup("docker")
+		return err == nil && slices.Contains(u.gids(), g.Gid)
 	}
 	st := fi.Sys().(*syscall.Stat_t)
 	switch mode := fi.Mode().Perm(); {
@@ -161,6 +164,13 @@ func (u *linuxUser) canDocker(socket string) bool {
 	default:
 		return mode&0o002 != 0
 	}
+}
+
+func (u *linuxUser) gids() (out []string) {
+	for _, g := range u.Groups {
+		out = append(out, strconv.FormatUint(uint64(g), 10))
+	}
+	return
 }
 
 // accountStamp muda quando algum arquivo de contas ou do sudo é alterado.

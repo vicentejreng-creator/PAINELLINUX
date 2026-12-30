@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,6 +26,28 @@ type terminal struct {
 	key [32]byte // sessão do painel que o abriu
 	uid uint32
 	pty *os.File
+	cmd *exec.Cmd
+}
+
+// hangup avisa os programas do terminal que ele fechou, como faz a queda de um
+// SSH. O kernel só avisa o su, que segura o SIGHUP, então avisamos o shell e o
+// programa em primeiro plano. O shell repassa o aviso aos outros.
+func (t *terminal) hangup() {
+	hup := func(pid int) {
+		_ = syscall.Kill(pid, syscall.SIGHUP)
+		_ = syscall.Kill(pid, syscall.SIGCONT)
+	}
+	var fg int32
+	if ioctl(t.pty, syscall.TIOCGPGRP, unsafe.Pointer(&fg)) == nil && fg > 1 {
+		hup(-int(fg))
+	}
+	su := strconv.Itoa(t.cmd.Process.Pid)
+	kids, _ := os.ReadFile("/proc/" + su + "/task/" + su + "/children")
+	for _, k := range strings.Fields(string(kids)) {
+		if pid, err := strconv.Atoi(k); err == nil && pid > 1 {
+			hup(pid)
+		}
+	}
 }
 
 type terminals struct {
@@ -49,6 +72,17 @@ func (ts *terminals) add(t *terminal) (string, error) {
 	id := rand.Text()
 	ts.m[id] = t
 	return id, nil
+}
+
+// closeAll encerra os terminais quando o painel vai parar.
+func (ts *terminals) closeAll() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	for _, t := range ts.m {
+		if t.cmd != nil {
+			t.hangup()
+		}
+	}
 }
 
 func (ts *terminals) drop(id string) {
@@ -177,20 +211,28 @@ func (s *server) openTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.terminals.mu.Lock()
-	t.pty = pty
+	t.pty, t.cmd = pty, cmd
 	s.terminals.mu.Unlock()
 	log.Printf("terminal aberto por %s de %s", u.Name, clientIP(r))
 
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	defer func() {
-		// Fechar o pseudoterminal manda SIGHUP aos programas, como ao cair o SSH.
+		select {
+		case <-exited:
+		default:
+			t.hangup()
+		}
 		pty.Close()
 		go func() {
-			select {
-			case <-exited:
-			case <-time.After(5 * time.Second):
-				_ = cmd.Process.Kill()
+			// Com SIGTERM o su encerra o shell que não saiu e fecha a sessão.
+			for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+				select {
+				case <-exited:
+					return
+				case <-time.After(5 * time.Second):
+					_ = cmd.Process.Signal(sig)
+				}
 			}
 		}()
 		log.Printf("terminal de %s encerrado", u.Name)

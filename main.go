@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -80,6 +82,13 @@ func main() {
 	s.files = newFiles(s.auth.user, s.jobs)
 
 	srv := &http.Server{Addr: env("PAINEL_ADDR", ":8088"), Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-quit
+		s.terminals.closeAll()
+		os.Exit(0)
+	}()
 	log.Printf("Painel Linux %s em %s", version, srv.Addr)
 	cert, key := os.Getenv("PAINEL_CERT"), os.Getenv("PAINEL_KEY")
 	if cert != "" && key != "" {

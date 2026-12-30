@@ -81,5 +81,4 @@ fi
 ADDR=$(. /etc/default/painel-linux && echo "${PAINEL_ADDR:-:8088}")
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 say "Pronto! Abra no navegador: http://${IP:-IP-DO-SERVIDOR}:${ADDR##*:}"
-echo "Código para criar a conta no primeiro acesso:"
-painel-linux codigo
+echo "Entre com o mesmo usuário e senha que você usa neste servidor."
