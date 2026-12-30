@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,23 +13,31 @@ import (
 )
 
 type sysInfo struct {
-	Hostname string    `json:"hostname"`
-	OS       string    `json:"os"`
-	Kernel   string    `json:"kernel"`
-	Arch     string    `json:"arch"`
-	IPs      []string  `json:"ips"`
-	Cores    int       `json:"cores"`
-	CPU      float64   `json:"cpu"`
-	CPUHist  []float64 `json:"cpuHist"`
-	Load     string    `json:"load"`
-	MemTotal uint64    `json:"memTotal"`
-	MemUsed  uint64    `json:"memUsed"`
-	Uptime   uint64    `json:"uptime"`
-	Temp     float64   `json:"temp"`
-	RxRate   float64   `json:"rxRate"`
-	TxRate   float64   `json:"txRate"`
-	DiskSize uint64    `json:"diskTotal"`
-	DiskUsed uint64    `json:"diskUsed"`
+	Hostname  string    `json:"hostname"`
+	OS        string    `json:"os"`
+	Kernel    string    `json:"kernel"`
+	Arch      string    `json:"arch"`
+	IPs       []string  `json:"ips"`
+	Cores     int       `json:"cores"`
+	CPUModel  string    `json:"cpuModel"`
+	CPU       float64   `json:"cpu"`
+	CPUCores  []float64 `json:"cpuCores"`
+	Load      []float64 `json:"load"` // 1, 5 e 15 minutos
+	MemTotal  uint64    `json:"memTotal"`
+	MemUsed   uint64    `json:"memUsed"`
+	MemCache  uint64    `json:"memCache"`
+	SwapTotal uint64    `json:"swapTotal"`
+	SwapUsed  uint64    `json:"swapUsed"`
+	Uptime    uint64    `json:"uptime"`
+	Temp      float64   `json:"temp"`
+	RxRate    float64   `json:"rxRate"`
+	TxRate    float64   `json:"txRate"`
+	ReadRate  float64   `json:"readRate"`
+	WriteRate float64   `json:"writeRate"`
+	DiskSize  uint64    `json:"diskTotal"`
+	DiskUsed  uint64    `json:"diskUsed"`
+	DiskFree  uint64    `json:"diskFree"`
+	Hist      history   `json:"hist"`
 }
 
 type system struct {
@@ -44,7 +51,10 @@ func newSystem() *system {
 	s.info.Arch = runtime.GOARCH
 	s.info.Cores = runtime.NumCPU()
 	s.info.Kernel = readLine("/proc/sys/kernel/osrelease")
-	go s.loop()
+	s.info.CPUModel = cpuModel()
+	c := readCounters()
+	s.sample(c, c) // a tela já abre com memória e disco, antes da primeira medição
+	go s.loop(c)
 	return s
 }
 
@@ -63,40 +73,69 @@ func osName() string {
 	return "Linux"
 }
 
-func (s *system) loop() {
-	const step = 3 * time.Second
-	idle0, total0 := cpuTimes()
-	rx0, tx0 := netBytes()
-	last := time.Now()
-	for {
-		time.Sleep(step)
-		idle, total := cpuTimes()
-		rx, tx := netBytes()
-		secs := time.Since(last).Seconds()
-		last = time.Now()
-		mt, mu := memory()
-		up, _ := strconv.ParseFloat(first(readLine("/proc/uptime")), 64)
-		host, _ := os.Hostname()
-		dt, du, _ := usage("/")
-		load := strings.Fields(readLine("/proc/loadavg"))
+// counters são os contadores acumulados; a diferença entre duas leituras dá o uso.
+type counters struct {
+	at          time.Time
+	cpu         cpuTime
+	names       []string
+	cores       map[string]cpuTime
+	rx, tx      uint64
+	read, wrote uint64
+}
 
-		s.mu.Lock()
-		i := &s.info
-		if total > total0 && idle >= idle0 {
-			i.CPU = 100 * (1 - float64(idle-idle0)/float64(total-total0))
+func readCounters() (c counters) {
+	c.at = time.Now()
+	stat, _ := os.ReadFile("/proc/stat")
+	c.cpu, c.names, c.cores = parseCPU(string(stat))
+	c.rx, c.tx = netBytes()
+	ds, _ := os.ReadFile("/proc/diskstats")
+	c.read, c.wrote = parseDiskstats(string(ds), realDisk)
+	return
+}
+
+func (s *system) loop(last counters) {
+	for {
+		time.Sleep(sampleEvery)
+		c := readCounters()
+		s.sample(last, c)
+		last = c
+	}
+}
+
+func (s *system) sample(last, c counters) {
+	secs := c.at.Sub(last.at).Seconds()
+	mi, _ := os.ReadFile("/proc/meminfo")
+	m := parseMem(string(mi))
+	up, _ := strconv.ParseFloat(first(readLine("/proc/uptime")), 64)
+	host, _ := os.Hostname()
+	dt, du, df := usage("/")
+	temp, ips := temperature(), localIPs()
+	load := []float64{}
+	for _, f := range strings.Fields(readLine("/proc/loadavg")) {
+		if v, err := strconv.ParseFloat(f, 64); err == nil && len(load) < 3 {
+			load = append(load, v)
 		}
-		i.CPUHist = append(i.CPUHist, i.CPU)
-		if len(i.CPUHist) > 60 {
-			i.CPUHist = append([]float64(nil), i.CPUHist[len(i.CPUHist)-60:]...)
+	}
+	cores := make([]float64, 0, len(c.names))
+	for _, n := range c.names {
+		var v float64
+		if before, ok := last.cores[n]; ok { // um núcleo pode ser ligado com o painel aberto
+			v = round1(c.cores[n].busy(before))
 		}
-		i.RxRate, i.TxRate = rate(rx, rx0, secs), rate(tx, tx0, secs)
-		i.MemTotal, i.MemUsed, i.Uptime, i.Hostname = mt, mu, uint64(up), host
-		i.DiskSize, i.DiskUsed, i.Temp, i.IPs = dt, du, temperature(), localIPs()
-		if len(load) >= 3 {
-			i.Load = strings.Join(load[:3], "  ")
-		}
-		s.mu.Unlock()
-		idle0, total0, rx0, tx0 = idle, total, rx, tx
+		cores = append(cores, v)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := &s.info
+	i.CPU, i.CPUCores, i.Load = c.cpu.busy(last.cpu), cores, load
+	i.RxRate, i.TxRate = rate(c.rx, last.rx, secs), rate(c.tx, last.tx, secs)
+	i.ReadRate, i.WriteRate = rate(c.read, last.read, secs), rate(c.wrote, last.wrote, secs)
+	i.MemTotal, i.MemUsed, i.MemCache, i.SwapTotal, i.SwapUsed = m.total, m.used, m.cache, m.swapTotal, m.swapUsed
+	i.Uptime, i.Hostname, i.Temp, i.IPs = uint64(up), host, temp, ips
+	i.DiskSize, i.DiskUsed, i.DiskFree = dt, du, df
+	if secs > 0 {
+		i.Hist.add(c.at, i)
 	}
 }
 
@@ -104,7 +143,7 @@ func (s *system) snapshot() sysInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := s.info
-	i.CPUHist = append([]float64{}, i.CPUHist...)
+	i.Hist = i.Hist.clone()
 	return i
 }
 
@@ -120,44 +159,6 @@ func first(s string) string {
 		return f[0]
 	}
 	return ""
-}
-
-func cpuTimes() (idle, total uint64) {
-	b, _ := os.ReadFile("/proc/stat")
-	line, _, _ := strings.Cut(string(b), "\n")
-	f := strings.Fields(line)
-	// guest e guest_nice já estão somados em user e nice.
-	for i := 1; i < len(f) && i <= 8; i++ {
-		v, _ := strconv.ParseUint(f[i], 10, 64)
-		total += v
-		if i == 4 || i == 5 {
-			idle += v
-		}
-	}
-	return
-}
-
-func memory() (total, used uint64) {
-	f, err := os.Open("/proc/meminfo")
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	var avail uint64
-	for sc := bufio.NewScanner(f); sc.Scan(); {
-		p := strings.Fields(sc.Text())
-		if len(p) < 2 {
-			continue
-		}
-		v, _ := strconv.ParseUint(p[1], 10, 64)
-		switch p[0] {
-		case "MemTotal:":
-			total = v * 1024
-		case "MemAvailable:":
-			avail = v * 1024
-		}
-	}
-	return total, total - min(avail, total)
 }
 
 func virtualIface(n string) bool {

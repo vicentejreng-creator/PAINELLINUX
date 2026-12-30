@@ -1,5 +1,7 @@
 // Toda a tela é montada com nós do DOM (nunca innerHTML), porque nomes de
 // containers, discos e logs podem conter qualquer texto.
+import { dashboard } from './dashboard.js';
+
 const ICONS = {
   grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   store: 'M4 9l1.5-5h13L20 9M4 9h16M5 9v11h14V9M10 20v-6h4v6',
@@ -18,6 +20,7 @@ const ICONS = {
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   flow: 'M4 9h5v6H4zM15 4h5v5h-5zM15 15h5v5h-5zM9 12h3M15 6.500h-3v11h3',
   git: 'M7 8v8M17 11c0 3-5 2-9 4M7 4a2 2 0 100 4 2 2 0 000-4zM7 16a2 2 0 100 4 2 2 0 000-4zM17 7a2 2 0 100 4 2 2 0 000-4z',
+  chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', ram: 'M3 7h18v9H3zM7 10v3M12 10v3M17 10v3M6 16v3M10 16v3M14 16v3M18 16v3',
   play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', restart: 'M20 12a8 8 0 11-2.500-5.800M20 3v5h-5',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', logs: 'M5 6h14M5 10h14M5 14h9M5 18h9', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14',
 };
@@ -162,6 +165,7 @@ function go() {
   document.title = PAGES[route][0] + ' · Painel Linux';
   view.replaceChildren(h('p', { class: 'muted' }, 'Carregando…')); refresh(); scrollTo(0, 0);
 }
+const FOCUS = 'a,button,input,[tabindex]';
 async function refresh() {
   if (!token) return;
   clearTimeout(timer); const mine = ++seq, [, , draw, secs] = PAGES[route];
@@ -169,9 +173,11 @@ async function refresh() {
   try { nodes = await draw(); } catch (e) { nodes = [h('div', { class: 'note bad' }, e.message, ' ', btn('Tentar de novo', refresh))]; }
   if (mine !== seq || !token) return;
   // Mantém o foco do teclado quando a tela é redesenhada sozinha.
-  const f = document.activeElement, idx = view.contains(f) ? [...view.querySelectorAll('a,button,input')].indexOf(f) : -1;
-  view.replaceChildren(...nodes.flat(9).filter(Boolean));
-  if (idx >= 0) view.querySelectorAll('a,button,input')[idx]?.focus({ preventScroll: true });
+  const f = document.activeElement, idx = view.contains(f) ? [...view.querySelectorAll(FOCUS)].indexOf(f) : -1;
+  const next = nodes.flat(9).filter(Boolean);
+  // O dashboard é sempre o mesmo nó: tirá-lo da tela fecharia o gráfico que a pessoa está lendo.
+  if (view.firstChild === next[0]) { while (view.childNodes.length > 1) view.lastChild.remove(); view.append(...next.slice(1)); } else view.replaceChildren(...next);
+  if (idx >= 0) view.querySelectorAll(FOCUS)[idx]?.focus({ preventScroll: true });
   if (secs) timer = setTimeout(function tick() { if (document.hidden) timer = setTimeout(tick, 2000); else refresh(); }, secs * 1000);
 }
 const head = (title, sub, ...right) => h('div', { class: 'head row between' }, h('div', {}, h('h1', {}, title), sub && h('p', { class: 'muted' }, sub)), h('div', { class: 'row' }, right));
@@ -195,28 +201,17 @@ function appState(a, cs) {
 async function home() {
   const [sys, cs, apps, ds] = await Promise.all([get('system'), get('docker/containers').catch((e) => e), get('apps'), get('storage').catch(() => [])]);
   const list = Array.isArray(cs) ? cs : [], names = new Set(apps.map((a) => a.name)), others = list.filter((c) => !names.has(c.project) && c.ports.some((p) => p.type === 'tcp'));
-  const now = new Date(), cpu = sys.cpuHist.length > 1 ? sys.cpuHist : [0, 0];
-  const pts = cpu.map((v, i) => `${((i / (cpu.length - 1)) * 100).toFixed(1)} ${(42 - v * 0.4).toFixed(1)}`).join('L');
-  const vols = ds.flatMap((d) => d.parts.filter((p) => p.total && p.size > 2e9).map((p) => ({ ...p, d })));
   const card = (name, meta, st, port, more) => h('div', { class: 'card app' + (st[2] ? '' : ' off') }, tile(name, meta),
     port && st[2] ? h('a', { class: 'open cut', href: appURL(port), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
     h('span', { class: 'state ' + st[0] }, st[1]), h('div', { class: 'more' }, more));
-  return [h('div', { class: 'home' },
-    h('div', { class: 'stack' },
-      h('div', {}, h('div', { class: 'clock num' }, now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })), h('p', { class: 'muted' }, now.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      h('section', { class: 'card stack' }, h('div', {}, h('h2', { class: 'cut' }, sys.hostname || 'Servidor'), h('p', { class: 'muted small' }, `${sys.os}, ligado há ${uptime(sys.uptime)}`)),
-        h('div', {}, h('div', { class: 'row between' }, 'Processador', h('b', { class: 'num' }, Math.round(sys.cpu) + '%')), svg('spark', '0 0 100 44', `M0 44L${pts}L100 44Z`, { preserveAspectRatio: 'none' }), sys.temp > 0 && h('p', { class: 'small muted' }, `Temperatura ${Math.round(sys.temp)} °C`)),
-        h('div', { class: 'stack', style: { gap: '6px' } }, h('div', { class: 'row between' }, 'Memória', h('span', { class: 'num small' }, `${gib(sys.memUsed)} de ${gib(sys.memTotal)}`)), meter(pct(sys.memUsed, sys.memTotal), 'Memória usada')),
-        h('div', { class: 'row between small' }, 'Rede', h('span', { class: 'num muted' }, `↓ ${size(sys.rxRate)}/s   ↑ ${size(sys.txRate)}/s`))),
-      vols.length > 0 && h('section', { class: 'card stack' }, h('h2', {}, 'Armazenamento'), vols.map((p) => h('div', { class: 'stack', style: { gap: '6px' } },
-        h('div', { class: 'row between' }, h('span', { class: 'cut' }, p.mounts.includes('/') ? 'Sistema' : p.label || p.mounts[0]), h('span', { class: 'num small muted' }, size(p.free) + ' livres')), meter(pct(p.used, p.used + p.free), 'Espaço usado'))))),
-    h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h1', {}, 'Aplicativos'), btn([icon('plus'), 'Adicionar'], () => { location.hash = 'loja'; })),
+  return [dashboard(sys, ds),
+    h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Aplicativos'), btn([icon('plus'), 'Adicionar'], () => { location.hash = 'loja'; })),
       !Array.isArray(cs) && h('p', { class: 'note bad' }, cs.message),
       apps.length + others.length === 0
         ? h('div', { class: 'card empty' }, h('h2', {}, 'Nenhum aplicativo ainda'), h('p', { class: 'muted' }, 'Instale o primeiro pela loja ou cole um docker-compose seu.'), btn('Abrir a loja', () => { location.hash = 'loja'; }, 'main'))
         : h('div', { class: 'apps' },
           apps.map((a) => card(a.name, a.meta, appState(a, list), a.meta.port, iconBtn('more', 'Opções de ' + (a.meta.title || a.name), () => manage(a.name)))),
-          others.map((c) => card(c.name, {}, c.state === 'running' ? ['on', 'Ligado', 1] : ['', 'Parado', 0], c.ports.find((p) => p.type === 'tcp').public, iconBtn('more', 'Opções de ' + c.name, () => { location.hash = 'docker'; }))))))];
+          others.map((c) => card(c.name, {}, c.state === 'running' ? ['on', 'Ligado', 1] : ['', 'Parado', 0], c.ports.find((p) => p.type === 'tcp').public, iconBtn('more', 'Opções de ' + c.name, () => { location.hash = 'docker'; })))))];
 }
 
 async function manage(name) {
@@ -412,5 +407,6 @@ async function start() {
   }, h('img', { src: 'icon.svg', alt: '' }), h('div', {}, h('h1', {}, first ? 'Primeiro acesso' : 'Painel Linux'), h('p', { class: 'muted' }, first ? 'Crie a conta de administrador deste servidor.' : 'Entre para gerenciar o servidor.')), first && code.el, user.el, pw.el, err, b)));
   (first ? code : user).input.focus();
 }
+export { h, icon, size, gib, pct, uptime };
 addEventListener('hashchange', () => token && go());
 start();

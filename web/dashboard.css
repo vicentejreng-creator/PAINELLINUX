@@ -1,0 +1,43 @@
+/* As duas cores de série foram conferidas para daltonismo e contraste nos dois temas. */
+:root{--s0:#00897b;--s1:#e0702a;--grid:#e3eaea;--axis:#b9c6c8}
+@media (prefers-color-scheme:dark){:root{--s0:#25a598;--s1:#e76624;--grid:#263639;--axis:#435a5e}}
+.dash{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:28px}
+.dash header{margin-bottom:6px;flex-wrap:nowrap}.when{text-align:right;flex:none}
+.sec{font-size:1.35rem}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.metrics.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.metric .chart{margin-top:4px}
+.metric{display:flex;flex-direction:column;gap:12px;min-width:0}
+.title{gap:8px;flex-wrap:nowrap}.title svg.i{color:var(--accent)}.title h2{font-size:1rem}
+.big{font-size:2.3rem;font-weight:650;line-height:1.15;letter-spacing:-.02em}
+.body{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}.body a{color:var(--accent);justify-self:start}
+.fact{display:flex;justify-content:space-between;gap:12px;font-size:.86rem}
+.vol{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;margin-bottom:6px}.vol .row{flex-wrap:nowrap}.vol .num{flex:none}
+
+.plot{position:relative;height:84px;cursor:crosshair;touch-action:pan-y;border-radius:2px}
+.plot svg{display:block;width:100%;height:100%;overflow:visible}
+.plot path{fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.plot .grid{stroke:var(--grid)}.plot .base{stroke:var(--axis)}
+.plot .line{stroke-width:2}.plot .line.s0{stroke:var(--s0)}.plot .line.s1{stroke:var(--s1)}
+.plot .area{opacity:.1}.plot .area.s0{fill:var(--s0)}.plot .area.s1{fill:var(--s1)}
+.tick,.xaxis{font-size:.72rem;color:var(--muted);line-height:1}
+/* Os valores do eixo ficam numa coluna própria, para nunca cobrir o gráfico. */
+.chart{padding-left:36px}.chart.wide{padding-left:58px}
+.tick{position:absolute;right:100%;top:0;margin-right:7px;transform:translateY(-50%);white-space:nowrap;pointer-events:none}.tick.mid{top:50%}
+.xaxis{display:flex;justify-content:space-between;margin-top:6px}
+.cross{position:absolute;top:0;bottom:0;width:1px;margin-left:-.5px;background:var(--muted);pointer-events:none}
+.dot{position:absolute;left:50%;width:12px;height:12px;margin:-6px;border-radius:50%;border:2px solid var(--panel)}
+.dot.s0,.key.s0{background:var(--s0)}.dot.s1,.key.s1{background:var(--s1)}
+.tip{position:absolute;top:0;z-index:3;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:.8rem;line-height:1.45;white-space:nowrap;box-shadow:0 4px 14px #0002}
+.cross[hidden],.tip[hidden]{display:none}
+.key{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.legend{display:flex;gap:4px 16px;flex-wrap:wrap;font-size:.86rem}
+
+.cores{display:flex;gap:2px;height:28px;margin-bottom:2px}
+.cores>div{flex:1;max-width:24px;display:flex;align-items:flex-end;background:var(--soft);border-radius:3px 3px 0 0}
+.cores i{width:100%;background:var(--s0);border-radius:3px 3px 0 0}
+.split{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--soft);margin:10px 0}
+.used{background:var(--s0)}.cache{background:color-mix(in srgb,var(--s0) 38%,var(--panel))}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--line)}.swatch.cache{background:color-mix(in srgb,var(--s0) 38%,var(--panel));box-shadow:none}
+
+@media (max-width:1000px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics:not(.two)>:last-child{grid-column:1/-1}}
+@media (max-width:640px){.metrics,.metrics.two{grid-template-columns:minmax(0,1fr)}.when p{display:none}}
