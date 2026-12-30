@@ -140,7 +140,7 @@
   "port": 81,
   "desc": "Domínios próprios e certificados HTTPS para os seus aplicativos.",
   "yaml": "services:\n  npm:\n    image: jc21/nginx-proxy-manager:latest\n    restart: unless-stopped\n    ports:\n      - \"80:80\"\n      - \"443:443\"\n      - \"{{PORT}}:81\"\n    volumes:\n      - \"{{DATA}}/data:/data\"\n      - \"{{DATA}}/letsencrypt:/etc/letsencrypt\"\n",
-  "note": "Precisa das portas 80 e 443 livres.",
+  "note": "Precisa das portas 80 e 443 livres. Se o painel usa a porta 80, mude a dele antes em Ajustes.",
   "media": false,
   "arch": [
    "amd64",

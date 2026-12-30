@@ -12,6 +12,15 @@ in_web_terminal() {
 if [ "$1" = configure ]; then
 	# Senha própria das versões até 0.1.0; hoje o acesso é pelas contas do Linux.
 	rm -f /var/lib/painel-linux/auth.json /var/lib/painel-linux/setup-code
+	# A configuração é criada aqui, e não entregue pelo pacote, porque o painel a
+	# altera: assim uma atualização nunca muda a porta de quem já usa o painel.
+	conf=/etc/default/painel-linux
+	if [ ! -e "$conf" ]; then
+		port=8088
+		if [ -z "$2" ]; then port=$(painel-linux porta-livre) || port=8088; fi
+		sed "s/^PAINEL_ADDR=.*/PAINEL_ADDR=:$port/" /usr/share/painel-linux/default >"$conf"
+		if [ "$port" != 80 ]; then echo "O painel vai usar a porta $port."; fi
+	fi
 fi
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
 	systemctl daemon-reload

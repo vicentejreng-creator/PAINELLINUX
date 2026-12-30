@@ -104,8 +104,9 @@ func testServer(t *testing.T) *server {
 	}
 	sock := filepath.Join(t.TempDir(), "docker.sock")
 	d := newDocker(sock)
-	return &server{auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{}, catalog: newCatalog(filepath.Join(t.TempDir(), "catalog.json"), "off"),
-		apps: &apps{dir: t.TempDir(), docker: d}, storage: &storage{docker: d, fstab: "/dev/null"}}
+	ap := &apps{dir: t.TempDir(), docker: d, panelPort: func() int { return 0 }}
+	return &server{ports: newPorts(a, ap, filepath.Join(t.TempDir(), "conf"), t.TempDir()), auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{}, catalog: newCatalog(filepath.Join(t.TempDir(), "catalog.json"), "off"),
+		apps: ap, storage: &storage{docker: d, fstab: "/dev/null"}}
 }
 
 func login(a *auth, name, pw string) (string, error) {
