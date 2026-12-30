@@ -16,7 +16,8 @@ function niceTop(v) {
 }
 
 // Gráfico dos últimos 15 minutos. series: [{ key, name }], no máximo duas.
-function chart(title, series, fmt, top) {
+// mini esconde os eixos, para a faixa compacta.
+function chart(title, series, fmt, top, mini) {
   const paths = series.map((_, i) => [el('path', { class: 'area s' + i }), el('path', { class: 'line s' + i })]);
   const s = el('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   s.append(el('path', { class: 'grid', d: `M0 0H${W}M0 ${H / 2}H${W}` }), el('path', { class: 'base', d: `M0 ${H}H${W}` }), ...paths.map((p) => p[0]), ...paths.map((p) => p[1]));
@@ -56,7 +57,7 @@ function chart(title, series, fmt, top) {
   });
 
   return {
-    el: h('div', { class: 'chart' + (top ? '' : ' wide') }, plot, h('div', { class: 'xaxis' }, h('span', {}, 'há 15 min'), h('span', {}, 'agora'))),
+    el: h('div', { class: 'chart' + (mini ? ' mini' : top ? '' : ' wide') }, plot, !mini && h('div', { class: 'xaxis' }, h('span', {}, 'há 15 min'), h('span', {}, 'agora'))),
     update(data) {
       hist = data;
       limit = top || niceTop(Math.max(0, ...series.flatMap((q) => hist[q.key])));
@@ -96,22 +97,36 @@ function flowCard(name, ic, series, ch) {
   };
 }
 
-let ui;
+// Quadro da faixa compacta: nome, valor, uma linha de detalhe e um gráfico ou barra.
+function mini(name, ic, foot) {
+  const big = h('b', { class: 'num' }), sub = h('p', { class: 'small muted cut' }), end = h('div', {}, foot);
+  return { el: h('section', { class: 'card mini' }, h('div', { class: 'row between' }, h('div', { class: 'row title' }, icon(ic), h('h2', {}, name)), big), sub, end), big, sub, end };
+}
+
+let ui, open = localStorage.getItem('painel-detalhes') === '1';
+function show() {
+  ui.strip.hidden = open; ui.full.hidden = !open;
+  ui.more.textContent = open ? 'Ver menos' : 'Ver detalhes'; ui.more.setAttribute('aria-expanded', String(open));
+}
 function build() {
   const use = [{ key: 'cpu', name: 'em uso' }], mem = [{ key: 'mem', name: 'em uso' }];
   const net = [{ key: 'rx', name: 'Recebendo' }, { key: 'tx', name: 'Enviando' }], io = [{ key: 'read', name: 'Lendo' }, { key: 'write', name: 'Gravando' }];
+  const small = [chart('Uso do processador', use, whole, 100, true), chart('Uso da memória', mem, whole, 100, true), chart('Tráfego de rede', net, speed, 0, true)];
+  const tiles = [mini('Processador', 'chip', small[0].el), mini('Memória', 'ram', small[1].el), mini('Disco', 'disk'), mini('Rede', 'globe', small[2].el)];
   const charts = [chart('Uso do processador', use, whole, 100), chart('Uso da memória', mem, whole, 100), chart('Tráfego de rede', net, speed), chart('Atividade dos discos', io, speed)];
   const cpu = card('Processador', 'chip', charts[0].el), ram = card('Memória', 'ram', charts[1].el), disk = card('Disco', 'disk');
   const flows = [flowCard('Rede', 'globe', net, charts[2]), flowCard('Atividade dos discos', 'pulse', io, charts[3])];
   const host = h('h1', { class: 'cut' }), about = h('p', { class: 'muted' }), clock = h('div', { class: 'clock num' }), date = h('p', { class: 'muted' });
-  const root = h('div', { class: 'dash' }, h('header', { class: 'row between' }, h('div', { style: { minWidth: 0 } }, host, about), h('div', { class: 'when' }, clock, date)),
-    h('div', { class: 'metrics' }, cpu.el, ram.el, disk.el), h('div', { class: 'metrics two' }, flows.map((f) => f.el)));
-  return { root, charts, cpu, ram, disk, flows, host, about, clock, date };
+  const more = h('button', { type: 'button', class: 'btn slim', onclick: () => { open = !open; localStorage.setItem('painel-detalhes', open ? '1' : '0'); show(); } });
+  const strip = h('div', { class: 'strip' }, tiles.map((t) => t.el));
+  const full = h('div', { class: 'full' }, h('div', { class: 'metrics' }, cpu.el, ram.el, disk.el), h('div', { class: 'metrics two' }, flows.map((f) => f.el)));
+  const root = h('div', { class: 'dash' }, h('header', { class: 'row between' }, h('div', { style: { minWidth: 0 } }, host, about), h('div', { class: 'row when' }, h('div', {}, clock, date), more)), strip, full);
+  return { root, charts: [...small, ...charts], tiles, strip, full, more, cpu, ram, disk, flows, host, about, clock, date };
 }
 
 // disks é a resposta de /api/storage; vazia quando não deu para listar.
 export function dashboard(sys, disks) {
-  ui ??= build();
+  if (!ui) { ui = build(); show(); }
   const now = new Date(), measured = sys.hist.t.length > 0;
   ui.host.textContent = sys.hostname || 'Servidor';
   ui.about.textContent = `${sys.os}, ligado há ${uptime(sys.uptime)}`;
@@ -147,6 +162,15 @@ export function dashboard(sys, disks) {
   ui.disk.body.replaceChildren(row('Sistema', sys.diskUsed, sys.diskFree), ...vols.slice(0, 4).map((p) => row(p.label || p.mounts[0], p.used, p.free)),
     disks.length ? fact('Discos no servidor', [[inner, 'interno'], [disks.length - inner, 'externo']].filter((d) => d[0]).map(([k, t]) => `${k} ${t}${k > 1 ? 's' : ''}`).join(', ')) : '',
     h('a', { class: 'small', href: '#discos' }, vols.length > 4 ? `Ver mais ${vols.length - 4} em Discos` : 'Gerenciar discos'));
+
+  const [c, m, d, w] = ui.tiles, tight = vols.find((p) => pct(p.used, p.used + p.free) > 90);
+  c.big.textContent = measured ? whole(sys.cpu) : '…';
+  c.sub.textContent = `${n} núcleos` + (sys.temp > 0 ? `, ${Math.round(sys.temp)} °C` : '');
+  m.big.textContent = ui.ram.big.textContent; m.sub.textContent = `${gib(sys.memUsed)} de ${gib(sys.memTotal)}`;
+  d.big.textContent = whole(root); d.end.replaceChildren(bar(root, 'Espaço usado no sistema'));
+  const alert = root > 90 ? 'Sistema quase cheio' : tight && `Quase cheio: ${tight.label || tight.mounts[0]}`;
+  d.sub.textContent = alert || size(sys.diskFree) + ' livres'; d.sub.classList.toggle('alert', !!alert);
+  w.big.textContent = '↓ ' + speed(sys.rxRate); w.sub.textContent = `↑ ${speed(sys.txRate)} enviando`;
 
   [[sys.rxRate, sys.txRate], [sys.readRate, sys.writeRate]].forEach((r, i) => r.forEach((v, k) => { ui.flows[i].vals[k].textContent = speed(v); }));
   return ui.root;

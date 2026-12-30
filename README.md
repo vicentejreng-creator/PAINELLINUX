@@ -6,7 +6,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 
 ## O que faz
 
-- **Início:** dashboard com processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos, e os aplicativos instalados.
+- **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
 - **Loja:** 12 aplicativos prontos (Jellyfin, Nextcloud, File Browser, Home Assistant e outros) ou o seu próprio `docker-compose.yml`.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).

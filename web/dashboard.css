@@ -1,8 +1,15 @@
 /* As duas cores de série foram conferidas para daltonismo e contraste nos dois temas. */
 :root{--s0:#00897b;--s1:#e0702a;--grid:#e3eaea;--axis:#b9c6c8}
-@media (prefers-color-scheme:dark){:root{--s0:#25a598;--s1:#e76624;--grid:#263639;--axis:#435a5e}}
+:root:not([data-theme=light]){--s0:#25a598;--s1:#e76624;--grid:#263639;--axis:#435a5e}
 .dash{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:28px}
-.dash header{margin-bottom:6px;flex-wrap:nowrap}.when{text-align:right;flex:none}
+.dash header{margin-bottom:6px;flex-wrap:nowrap}.when{text-align:right;flex:none;gap:18px;flex-wrap:nowrap}
+.btn.slim{padding:5px 12px;font-size:.86rem}
+.full{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.full[hidden],.strip[hidden]{display:none}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.mini.card{padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:4px;align-content:start}
+.mini>.row{flex-wrap:nowrap;gap:8px}.mini .title{min-width:0}.mini .title h2{font-size:.92rem;font-weight:600}.mini>.row b{font-size:1.15rem;font-weight:650;white-space:nowrap}
+.mini .alert{color:var(--bad);font-weight:600}.mini .meter{margin-top:14px}
+.chart.mini{padding:0;margin-top:4px}.chart.mini .plot{height:30px}.chart.mini .tick,.chart.mini .grid{display:none}
 .sec{font-size:1.35rem}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.metrics.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .metric .chart{margin-top:4px}
@@ -39,5 +46,5 @@
 .used{background:var(--s0)}.cache{background:color-mix(in srgb,var(--s0) 38%,var(--panel))}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--line)}.swatch.cache{background:color-mix(in srgb,var(--s0) 38%,var(--panel));box-shadow:none}
 
-@media (max-width:1000px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics:not(.two)>:last-child{grid-column:1/-1}}
-@media (max-width:640px){.metrics,.metrics.two{grid-template-columns:minmax(0,1fr)}.when p{display:none}}
+@media (max-width:1000px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics:not(.two)>:last-child{grid-column:1/-1}}
+@media (max-width:640px){.strip{gap:10px}.mini .title svg.i{display:none}.mini>.row b{font-size:1rem}.metrics,.metrics.two{grid-template-columns:minmax(0,1fr)}.when>div{display:none}}

@@ -386,7 +386,8 @@ async function settings() {
     modal({ title: 'Trocar senha', action: 'Trocar', body: h('div', { class: 'stack' }, a.el, b.el), onsubmit: async () => { setToken((await post('password', { current: a.input.value, password: b.input.value })).token); toast('Senha trocada. Os outros aparelhos foram desconectados.'); } });
   };
   const line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
-  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
+  const theme = field('Aparência', { tag: 'select', options: [['dark', 'Fundo escuro'], ['light', 'Fundo claro'], ['auto', 'Igual ao do aparelho']], value: painelTema.get(), onchange: (e) => painelTema.set(e.target.value) }, 'Vale só para este navegador.');
+  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card' }, theme.el), h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
     h('div', { class: 'row' }, btn('Trocar senha', change), btn('Sair', async () => { await post('logout').catch(() => {}); setToken(null); start(); }))),
   ];
 }
