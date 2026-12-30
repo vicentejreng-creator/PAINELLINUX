@@ -359,3 +359,19 @@ func TestMetrics(t *testing.T) {
 		t.Errorf("histórico com %d amostras", len(h.Time))
 	}
 }
+
+func TestEmmcAreas(t *testing.T) {
+	for name, hide := range map[string]bool{"mmcblk0": false, "mmcblk10": false, "mmcblk0boot0": true, "mmcblk1boot1": true, "mmcblk0rpmb": true, "mmcblk0gp0": true, "sda": false, "nvme0n1": false} {
+		if reEmmcArea.MatchString(name) != hide {
+			t.Errorf("%s: esperava esconder=%v", name, hide)
+		}
+	}
+}
+
+func TestAutomountRule(t *testing.T) {
+	for disk, kernel := range map[string]string{"sda": "sda|sda[0-9]*", "mmcblk0": "mmcblk0|mmcblk0p[0-9]*", "nvme0n1": "nvme0n1|nvme0n1p[0-9]*"} {
+		if got := automountRule(disk); !strings.Contains(got, `KERNEL=="`+kernel+`"`) {
+			t.Errorf("%s: %s", disk, got)
+		}
+	}
+}

@@ -77,6 +77,10 @@ func parseLsblk(b []byte) ([]*blk, error) {
 	return v.Blockdevices, nil
 }
 
+// reEmmcArea são as áreas de firmware de um chip eMMC (mmcblk0boot0, mmcblk0rpmb).
+// O kernel as mostra como discos, mas não servem para guardar arquivos.
+var reEmmcArea = regexp.MustCompile(`^mmcblk[0-9]+(boot[0-9]+|rpmb|gp[0-9]+)$`)
+
 func (s *storage) scan() ([]*blk, error) {
 	cols := "NAME,PATH,TYPE,SIZE,MODEL,SERIAL,FSTYPE,LABEL,UUID,TRAN,RM,HOTPLUG,ROTA,RO,"
 	// MOUNTPOINTS só existe a partir do util-linux 2.37; o Debian 11 usa 2.36.
@@ -93,7 +97,7 @@ func (s *storage) scan() ([]*blk, error) {
 	}
 	var disks []*blk
 	for _, d := range all {
-		if d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "ram") {
+		if d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "ram") || reEmmcArea.MatchString(d.Name) {
 			continue
 		}
 		if d.Type == "disk" || d.Type == "loop" && s.allowLoop {
@@ -610,6 +614,38 @@ func exclusive(dev string) error {
 	return syscall.Close(fd)
 }
 
+// automountRule pede aos montadores automáticos (udisks2, devmon, ambientes
+// gráficos) que ignorem o disco e as partições dele.
+func automountRule(disk string) string {
+	parts := disk + "[0-9]*"
+	if c := disk[len(disk)-1]; c >= '0' && c <= '9' {
+		parts = disk + "p[0-9]*"
+	}
+	return fmt.Sprintf("SUBSYSTEM==\"block\", KERNEL==\"%s|%s\", ENV{UDISKS_IGNORE}=\"1\", ENV{UDISKS_PRESENTATION_NOPOLICY}=\"1\"\n", disk, parts)
+}
+
+// holdAutomount impede que outro programa monte o disco no meio da formatação:
+// cada etapa avisa o udev, e eles montariam de novo o que acabamos de desmontar.
+// A regra fica em /run, então nem uma queda de energia a deixa para trás.
+// Sem udev não há o que segurar, por isso as falhas aqui não impedem a formatação.
+func holdAutomount(disk string) (release func()) {
+	const dir = "/run/udev/rules.d"
+	file := filepath.Join(dir, "99-painel-linux-formatar.rules")
+	apply := func() {
+		_, _ = command("udevadm", "control", "--reload")
+		_, _ = command("udevadm", "trigger", "--action=change", "--subsystem-match=block", "--sysname-match="+disk+"*")
+		_, _ = command("udevadm", "settle", "--timeout=10")
+	}
+	if os.MkdirAll(dir, 0o755) != nil || os.WriteFile(file, []byte(automountRule(disk)), 0o644) != nil {
+		return func() {}
+	}
+	apply()
+	return func() {
+		_ = os.Remove(file)
+		apply()
+	}
+}
+
 func (s *storage) format(r *http.Request) (any, error) {
 	var in struct {
 		Disk, Confirm, Fs, Label, Serial string
@@ -658,6 +694,12 @@ func (s *storage) format(r *http.Request) (any, error) {
 	if d.RO {
 		return nil, bad("o disco está protegido contra gravação")
 	}
+	release := holdAutomount(d.Name)
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	if err := s.unmountAll(d); err != nil {
 		return nil, err
 	}
@@ -667,6 +709,7 @@ func (s *storage) format(r *http.Request) (any, error) {
 	started = true
 	return s.jobs.start("Formatar "+d.Name, func(j *job) error {
 		defer s.mu.Unlock()
+		defer release()
 		return s.doFormat(j, d, in.Fs, in.Label, in.Mount)
 	}), nil
 }
