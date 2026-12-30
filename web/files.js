@@ -11,6 +11,7 @@ const KIND = new Map(Object.entries(KINDS).flatMap(([k, v]) => v[2].split(' ').m
 const kindOf = (e) => (e.type === 'dir' ? 'dir' : e.type !== 'file' ? 'other' : KIND.get(e.name.toLowerCase().split('.').pop()) || 'other');
 const LOOK = (k) => (k === 'dir' ? ['folder', '#0f6f6a'] : KINDS[k] || ['file', '#56696c']);
 
+let shares = [], account = '';
 let places = null, home = '/', isAdmin = false, admin = false, who = null;
 let cur = null, writable = false, entries = [], filter = '', limit = 500;
 let sort = { by: 'name', up: true }, grid = localStorage.getItem('painel-grade') === '1', hidden = false;
@@ -35,16 +36,18 @@ export async function filesPage() {
   if (who !== getToken()) { who = getToken(); places = null; admin = false; clip = null; cur = null; }
   if (!places) {
     const r = await get('files/places' + q({}));
-    places = r.places; isAdmin = r.admin; home = places[0]?.path || '/';
+    places = r.places; isAdmin = r.admin; account = r.user; home = places[0]?.path || '/';
   }
   const path = hashPath() || home;
   if (path !== cur) { cur = path; picked.clear(); filter = ''; limit = 500; }
   let fail = '';
+  const shared = isAdmin ? get('shares').then((r) => r.shares, () => []) : [];
   try {
     const r = await get('files' + q({ path }));
     entries = r.entries; writable = r.writable;
     const names = new Set(entries.map((e) => e.name)); for (const n of picked) if (!names.has(n)) picked.delete(n);
   } catch (e) { fail = e.message; entries = []; writable = false; }
+  shares = await shared;
   return page(fail);
 }
 
@@ -69,15 +72,60 @@ function page(fail) {
   box.addEventListener('dragleave', (e) => { if (files(e) && --depth <= 0) { depth = 0; box.classList.remove('drop'); } });
   box.addEventListener('drop', async (e) => { if (!files(e)) return; e.preventDefault(); depth = 0; box.classList.remove('drop'); upload(await dropped(e.dataTransfer)); });
 
+  // O menu do navegador só continua nos campos de texto, onde serve para colar.
+  const zone = h('div', { class: 'files', oncontextmenu: (e) => { if (e.target.closest('input:not([type=checkbox])')) return; e.preventDefault(); if (!fail && box.contains(e.target)) menuAt(e, folderMenu(() => pickFiles.click(), () => pickDir.click(), redraw)); } });
   const toggle = check('Modo administrador', admin);
   toggle.input.addEventListener('change', () => { admin = toggle.input.checked; places = null; refresh(); });
   return [
-    head('Arquivos', null, h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: newItem }, icon('plus'), 'Novo'), h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: () => pickDir.click() }, 'Enviar pasta'), h('button', { type: 'button', class: 'btn main', disabled: !writable, onclick: () => pickFiles.click() }, icon('upload'), 'Enviar arquivos'), pickFiles, pickDir),
+    head('Arquivos', null, h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: () => newItem() }, icon('plus'), 'Novo'), h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: () => pickDir.click() }, 'Enviar pasta'), h('button', { type: 'button', class: 'btn main', disabled: !writable, onclick: () => pickFiles.click() }, icon('upload'), 'Enviar arquivos'), pickFiles, pickDir),
     admin && h('p', { class: 'note warn files-admin' }, 'Modo administrador: você está agindo como root e pode alterar qualquer arquivo do servidor.'),
-    h('div', { class: 'files' },
-      h('aside', { class: 'places' }, places.map((p) => h('button', { type: 'button', 'aria-current': p.path === cur ? 'page' : null, onclick: () => open(p.path) }, icon(p.icon), h('span', { class: 'cut' }, p.name))), isAdmin && h('div', { class: 'admin' }, toggle.el)),
-      box)];
+    (zone.append(h('aside', { class: 'places' }, places.map((p) => h('button', { type: 'button', 'aria-current': p.path === cur ? 'page' : null, onclick: () => open(p.path), oncontextmenu: (e) => menuAt(e, placeMenu(p)) }, icon(p.icon), h('span', { class: 'cut' }, p.name))),
+      isAdmin && h('button', { type: 'button', onclick: sharesDialog }, icon('share'), h('span', { class: 'cut' }, 'Compartilhadas')), isAdmin && h('div', { class: 'admin' }, toggle.el)), box), zone)];
 }
+
+// ---- menu do botão direito ----
+let closeMenu = null;
+// items: [ícone, texto, ação, { danger, disabled }], ou null para uma divisória.
+function menuAt(ev, items, row) {
+  ev.preventDefault(); ev.stopPropagation(); closeMenu?.();
+  const back = document.activeElement, r = ev.currentTarget.getBoundingClientRect(), byKey = !ev.clientX && !ev.clientY;
+  const el = h('div', { class: 'menu', role: 'menu', tabindex: '-1' }, items.filter((it) => it !== false).filter((it, i, l) => it || (i && i < l.length - 1 && l[i - 1])).map((it) => (it ? h('button', { type: 'button', role: 'menuitem', tabindex: '-1', class: it[3]?.danger ? 'danger' : '', disabled: it[3]?.disabled, onclick: () => { close(); it[2](); } }, icon(it[0]), h('span', {}, it[1])) : h('hr'))));
+  const ctl = new AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: ctl.signal, ...o });
+  const close = () => { if (closeMenu !== close) return; closeMenu = null; ctl.abort(); el.remove(); row?.classList.remove('on'); if (back?.isConnected) back.focus({ preventScroll: true }); };
+  closeMenu = close; row?.classList.add('on');
+  document.body.append(el);
+  const x = byKey ? r.left + 20 : ev.clientX, y = byKey ? r.bottom : ev.clientY;
+  el.style.left = Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px';
+  el.style.top = Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8)) + 'px';
+  on(document, 'pointerdown', (e) => { if (!el.contains(e.target)) close(); }, { capture: true });
+  on(window, 'blur', close); on(window, 'resize', close); on(window, 'hashchange', close); on(document, 'scroll', (e) => { if (e.target !== el) close(); }, { capture: true });
+  on(el, 'contextmenu', (e) => e.preventDefault());
+  on(el, 'keydown', (e) => {
+    const all = [...el.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);
+    const to = { ArrowDown: (i + 1) % all.length, ArrowUp: (i <= 0 ? all.length : i) - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); all[to]?.focus(); } else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); }
+  });
+  el.focus({ preventScroll: true });
+}
+const shareOf = (path) => shares.find((s) => s.path === path);
+const shareItem = (path) => isAdmin && path !== '/' && ['share', shareOf(path) ? 'Compartilhamento na rede' : 'Compartilhar na rede', () => shareDialog(path)];
+function itemMenu(e, redraw) {
+  const sel = picked.has(e.name) ? selected() : [e], paths = sel.map((x) => join(cur, x.name)), one = sel.length === 1, path = join(cur, e.name), dir = e.type === 'dir';
+  const take = (move) => () => { clip = { paths, move, admin }; picked.clear(); redraw(); };
+  return [
+    one && [dir ? 'folder' : 'file', 'Abrir', () => openEntry(e)], ['download', one ? 'Baixar' : `Baixar ${count(sel.length)}`, () => download(paths)], null,
+    ['copy', 'Copiar', take(false)], ['cut', 'Mover', take(true)], one && dir && !!clip && ['paste', clip.move ? 'Mover para esta pasta' : 'Colar nesta pasta', () => paste(path)],
+    one && ['pencil', 'Renomear', () => rename(e)], null,
+    one && dir && !e.link && shareItem(path), one && !e.link && ['info', 'Propriedades', () => props(path)], null,
+    ['trash', 'Excluir', () => remove(sel), { danger: true }]];
+}
+function folderMenu(sendFiles, sendDir, redraw) {
+  const ro = { disabled: !writable };
+  return [['folder', 'Nova pasta', () => newItem('dir'), ro], ['file', 'Novo arquivo de texto', () => newItem('file'), ro], ['upload', 'Enviar arquivos', sendFiles, ro], ['upload', 'Enviar pasta', sendDir, ro], null,
+    !!clip && ['paste', clip.move ? 'Mover para cá' : 'Colar', () => paste(), ro], ['rows', 'Selecionar tudo', () => { shown().forEach((e) => picked.add(e.name)); redraw(); }], ['restart', 'Atualizar', refresh], null,
+    shareItem(cur), ['info', 'Propriedades desta pasta', () => props(cur)]];
+}
+const placeMenu = (p) => [['folder', 'Abrir', () => open(p.path)], shareItem(p.path), ['info', 'Propriedades', () => props(p.path)]];
 
 const selected = () => entries.filter((e) => picked.has(e.name));
 function drawBar(bar, redraw) {
@@ -88,11 +136,11 @@ function drawBar(bar, redraw) {
   bar.replaceChildren(...(sel.length ? [
     h('b', {}, count(sel.length)), b('download', 'Baixar', () => download(paths)),
     b('copy', 'Copiar', () => { clip = { paths, move: false, admin }; clear(); }), b('cut', 'Mover', () => { clip = { paths, move: true, admin }; clear(); }),
-    one && b('pencil', 'Renomear', () => rename(one)), one && !one.link && b('info', 'Propriedades', () => props(one)),
+    one && b('pencil', 'Renomear', () => rename(one)), one && !one.link && b('info', 'Propriedades', () => props(join(cur, one.name))),
     b('trash', 'Excluir', () => remove(sel), 'danger'), h('span', { class: 'grow' }), btn('Limpar seleção', clear, 'flat'),
   ] : clip ? [
     h('span', { class: 'grow' }, `${count(clip.paths.length)} para ${clip.move ? 'mover' : 'copiar'}. Abra a pasta de destino.`),
-    btn(clip.move ? 'Mover para cá' : 'Copiar para cá', paste, 'main', { disabled: !writable }), btn('Cancelar', () => { clip = null; redraw(); }),
+    btn(clip.move ? 'Mover para cá' : 'Copiar para cá', () => paste(), 'main', { disabled: !writable }), btn('Cancelar', () => { clip = null; redraw(); }),
   ] : [h('span', { class: 'muted grow' }, count(shown().length), !writable && ', somente leitura para o seu usuário'), show.el]).flat().filter(Boolean));
 }
 
@@ -110,13 +158,14 @@ function drawList(box, redraw, fail) {
   const every = h('input', { type: 'checkbox', 'aria-label': 'Selecionar tudo', onchange: (e) => { all.forEach((x) => (e.target.checked ? picked.add(x.name) : picked.delete(x.name))); redraw(); } });
   every.checked = all.every((e) => picked.has(e.name)); every.indeterminate = !every.checked && all.some((e) => picked.has(e.name));
   box.replaceChildren(h('div', { class: 'card filelist' + (grid ? ' grid' : '') },
-    h('div', { class: 'fr fh' }, every, h('span'), th('name', 'Nome'), th('size', 'Tamanho'), th('mtime', 'Modificado'), h('span', { class: 'fo' }, 'Dono')),
+    h('div', { class: 'fr fh' }, every, h('span'), th('name', 'Nome'), th('size', 'Tamanho'), th('mtime', 'Modificado'), h('span', { class: 'fo' }, 'Dono'), h('span')),
     all.slice(0, limit).map((e) => {
       const [ic, color] = LOOK(kindOf(e)), c = h('input', { type: 'checkbox', 'aria-label': 'Selecionar ' + e.name, onchange: (ev) => pick(e, ev.target.checked) });
       c.checked = picked.has(e.name);
-      return h('div', { class: 'fr' + (c.checked ? ' on' : '') + (clip?.move && clip.paths.includes(join(cur, e.name)) ? ' cutting' : '') }, c, h('span', { class: 'fi', style: { color } }, icon(ic)),
-        h('button', { type: 'button', class: 'fname cut', title: e.link ? `${e.name} → ${e.link}` : e.name, onclick: () => openEntry(e) }, e.name, e.link && h('span', { class: 'muted small' }, ' (atalho)')),
-        h('span', { class: 'fs num' }, e.type === 'dir' ? '' : size(e.size)), h('span', { class: 'fm num' }, date(e.mtime)), h('span', { class: 'fo cut', title: `${e.owner}:${e.group} ${rwx(e.mode)}` }, e.owner));
+      const row = h('div', { oncontextmenu: (ev) => menuAt(ev, itemMenu(e, redraw), row), class: 'fr' + (c.checked ? ' on' : '') + (clip?.move && clip.paths.includes(join(cur, e.name)) ? ' cutting' : '') }, c, h('span', { class: 'fi', style: { color } }, icon(ic)),
+        h('button', { type: 'button', class: 'fname cut', title: e.link ? `${e.name} → ${e.link}` : e.name, onclick: () => openEntry(e) }, e.name, e.link && h('span', { class: 'muted small' }, ' (atalho)'), shareOf(join(cur, e.name)) && h('span', { class: 'shared', title: 'Compartilhada na rede' }, icon('share'))),
+        h('span', { class: 'fs num' }, e.type === 'dir' ? '' : size(e.size)), h('span', { class: 'fm num' }, date(e.mtime)), h('span', { class: 'fo cut', title: `${e.owner}:${e.group} ${rwx(e.mode)}` }, e.owner), iconBtn('more', 'Opções de ' + e.name, (ev) => menuAt(ev, itemMenu(e, redraw), row), 'fmore'));
+      return row;
     })), all.length > limit && h('div', { class: 'row morefiles' }, btn(`Mostrar mais (${all.length - limit} restantes)`, () => { limit += 1000; redraw(); })));
   [...box.childNodes].forEach((n) => n.nodeType === 3 && n.remove());
 }
@@ -158,8 +207,8 @@ function edit(p, e, t) {
 }
 
 // ---- alterar ----
-function newItem() {
-  const kind = field('Tipo', { tag: 'select', options: [['dir', 'Pasta'], ['file', 'Arquivo de texto']] }), name = field('Nome', { required: true, maxlength: 255 });
+function newItem(type = 'dir') {
+  const kind = field('Tipo', { tag: 'select', value: type, options: [['dir', 'Pasta'], ['file', 'Arquivo de texto']] }), name = field('Nome', { required: true, maxlength: 255 });
   modal({ title: 'Novo', action: 'Criar', body: h('div', { class: 'stack' }, kind.el, name.el), onsubmit: async () => {
     const path = join(cur, okName(name.input.value));
     if (kind.input.value === 'dir') await post('files/mkdir' + q({}), { path }); else await put('files/content' + q({ path }), new Blob([])).done;
@@ -172,17 +221,89 @@ function rename(e) {
   modal({ title: 'Renomear', action: 'Renomear', body: name.el, onsubmit: async () => { await post('files/rename' + q({}), { path: join(cur, e.name), name: okName(name.input.value) }); picked.clear(); } });
   name.input.focus(); const dot = e.name.lastIndexOf('.'); name.input.setSelectionRange(0, dot > 0 && e.type !== 'dir' ? dot : e.name.length);
 }
-function props(e) {
-  const path = join(cur, e.name), line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
+async function props(path) {
+  const as = q({ path }); let e;
+  try { e = await get('files/entry' + as); } catch (x) { return toast(x.message); }
+  const line = (k, ...v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('div', { class: 'wrap row' }, v));
+  const dir = e.type === 'dir', exact = (n) => `${size(n)} (${n.toLocaleString('pt-BR')} bytes)`, total = h('span', {}, dir ? 'Calculando…' : exact(e.size)), inside = h('span', {}, 'Calculando…'), disk = h('span', {}, 'Calculando…');
   const boxes = [], cell = (bit, label) => { const c = h('input', { type: 'checkbox', 'aria-label': label, disabled: !e.mine }); c.checked = !!(e.mode & bit); boxes.push([bit, c]); return h('td', {}, c); };
-  modal({
-    title: e.name, action: e.mine ? 'Salvar permissões' : null, cancel: 'Fechar', body: h('div', { class: 'stack' },
-      h('div', {}, line('Local', cur), e.type !== 'dir' && line('Tamanho', `${size(e.size)} (${e.size.toLocaleString('pt-BR')} bytes)`), line('Modificado', date(e.mtime)), line('Dono e grupo', `${e.owner}, ${e.group}`)),
-      h('table', { class: 'perm' }, h('tr', {}, ['Permissões', 'Ler', 'Escrever', e.type === 'dir' ? 'Entrar' : 'Executar'].map((t) => h('th', {}, t))),
-        [['Dono', 6], ['Grupo', 3], ['Outros', 0]].map(([t, s]) => h('tr', {}, h('td', {}, t), cell(4 << s, t + ': ler'), cell(2 << s, t + ': escrever'), cell(1 << s, t + ': ' + (e.type === 'dir' ? 'entrar' : 'executar'))))),
-      !e.mine && h('p', { class: 'small muted' }, 'Só o dono do arquivo ou um administrador pode mudar as permissões.')),
-    onsubmit: async () => { await post('files/chmod' + q({}), { path, mode: boxes.reduce((m, [bit, c]) => m | (c.checked ? bit : 0), 0) }); toast('Permissões salvas'); },
+  const sh = shareOf(path);
+  const d = modal({
+    title: path === '/' ? 'Sistema' : e.name, action: e.mine ? 'Salvar permissões' : null, cancel: 'Fechar', body: h('div', { class: 'stack' },
+      h('div', {}, line('Tipo', dir ? 'Pasta' : 'Arquivo'), line('Local', path === '/' ? '/' : parent(path)), line('Tamanho', total), dir && line('Conteúdo', inside), line('Espaço no disco', disk), line('Modificado', date(e.mtime)), line('Dono e grupo', `${e.owner}, ${e.group}`),
+        dir && isAdmin && path !== '/' && line('Na rede', sh ? address(sh.name) : 'Não compartilhada', btn(sh ? 'Configurar' : 'Compartilhar', () => { d.close(); shareDialog(path); }, 'chip'))),
+      h('table', { class: 'perm' }, h('tr', {}, ['Permissões', 'Ler', 'Escrever', dir ? 'Entrar' : 'Executar'].map((t) => h('th', {}, t))),
+        [['Dono', 6], ['Grupo', 3], ['Outros', 0]].map(([t, s]) => h('tr', {}, h('td', {}, t), cell(4 << s, t + ': ler'), cell(2 << s, t + ': escrever'), cell(1 << s, t + ': ' + (dir ? 'entrar' : 'executar'))))),
+      !e.mine && h('p', { class: 'small muted' }, `Só o dono ou um administrador pode mudar as permissões.${isAdmin ? ' Ligue o modo administrador para alterar.' : ''}`)),
+    onsubmit: async () => { await post('files/chmod' + as, { path, mode: boxes.reduce((m, [bit, c]) => m | (c.checked ? bit : 0), 0) }); toast('Permissões salvas'); },
   });
+  try {
+    const u = await get('files/usage' + as), some = (n, a, b) => `${n.toLocaleString('pt-BR')} ${n === 1 ? a : b}`;
+    if (dir) {
+      total.textContent = (u.partial ? 'Mais de ' : '') + exact(u.bytes);
+      inside.textContent = `${some(u.files, 'arquivo', 'arquivos')}, ${some(u.dirs, 'pasta', 'pastas')}` + (u.denied ? ` (sem permissão para ler ${some(u.denied, 'pasta', 'pastas')})` : '');
+    }
+    disk.textContent = `${size(u.free)} livres de ${size(u.total)}`;
+  } catch (x) { for (const n of [dir && total, inside, disk]) if (n) n.textContent = x.message; }
+}
+
+// ---- compartilhar na rede ----
+let server = location.hostname;
+if (!/^[a-z0-9.-]+$/i.test(server) || server === 'localhost') get('system').then((s) => { server = s.ips?.find((i) => !i.includes(':')) || s.hostname; }, () => {});
+const address = (name) => `\\\\${server}\\${name}`;
+function copyBox(text) {
+  const i = h('input', { readonly: true, value: text, 'aria-label': 'Endereço na rede', onfocus: () => i.select() });
+  // O painel costuma abrir por http, onde o navegador não oferece navigator.clipboard.
+  return h('div', { class: 'row copybox' }, i, btn([icon('copy'), 'Copiar'], () => { i.focus(); i.select(); toast(document.execCommand('copy') ? 'Endereço copiado' : 'Use Ctrl+C para copiar'); }));
+}
+async function shareDialog(path) {
+  let o; try { o = await get('shares/options?' + new URLSearchParams({ path })); } catch (x) { return toast(x.message); }
+  if (!o.installed) {
+    modal({ title: 'Compartilhar na rede', action: 'Instalar', body: h('div', { class: 'stack' }, h('p', {}, 'Para abrir pastas deste servidor no Windows, ele precisa do Samba, o programa de compartilhamento do Linux.'), h('p', { class: 'muted' }, 'A instalação é feita uma vez só, usa a internet e leva cerca de um minuto. Nenhuma pasta fica visível até você escolher.')),
+      onsubmit: async () => { follow(await post('shares/install'), 'Instalado. Agora escolha quem pode abrir a pasta.', (ok, d) => { if (ok && d.open) { d.close(); shareDialog(path); } }); } });
+    return;
+  }
+  const s = o.share, name = field('Nome na rede', { required: true, maxlength: 40, value: s?.name || o.name });
+  const mode = field('O que as pessoas podem fazer', { tag: 'select', value: s && !s.write ? 'ro' : 'rw', options: [['rw', 'Ver e alterar os arquivos'], ['ro', 'Só ver e copiar']] });
+  const rows = o.accounts.sort((a, b) => (b.name === account) - (a.name === account)).map((a) => {
+    const c = check(a.name, s ? s.users.includes(a.name) : a.name === account), hint = h('p', { class: 'small muted' });
+    const pw = field(a.password ? 'Nova senha de rede (deixe vazio para manter a atual)' : 'Criar senha de rede', { type: 'password', autocomplete: 'new-password', minlength: 5, maxlength: 127 });
+    const sync = () => {
+      pw.el.hidden = !c.input.checked; pw.input.disabled = !c.input.checked; pw.input.required = c.input.checked && !a.password;
+      hint.textContent = !c.input.checked ? '' : a.access === 'none' ? 'Pelas permissões do Linux, esta conta não consegue abrir esta pasta.' : a.access === 'read' && mode.input.value === 'rw' ? 'Pelas permissões do Linux, esta conta só consegue ver os arquivos.' : '';
+      hint.hidden = !hint.textContent;
+    };
+    c.input.addEventListener('change', sync); mode.input.addEventListener('change', sync); sync();
+    return { a, c, pw, el: h('div', { class: 'who stack' }, c.el, hint, pw.el) };
+  });
+  const d = modal({
+    title: s ? 'Compartilhamento de ' + s.name : 'Compartilhar na rede', action: rows.length ? (s ? 'Salvar' : 'Compartilhar') : null, body: h('div', { class: 'stack' }, h('p', { class: 'small muted wrap' }, o.path), s && copyBox(address(s.name)), name.el, mode.el,
+      h('div', { class: 'stack', role: 'group', 'aria-label': 'Quem pode abrir' }, h('b', {}, 'Quem pode abrir'), rows.map((r) => r.el), !rows.length && h('p', { class: 'note warn' }, 'Não há usuários comuns neste servidor. Crie um no terminal com: sudo adduser NOME')),
+      h('p', { class: 'small muted' }, 'A senha de rede é a que o Windows vai pedir. Pode ser igual à do Linux, mas são separadas: mudar uma não muda a outra.'),
+      s && h('div', {}, btn('Parar de compartilhar', () => { d.close(); stopShare(s); }, 'danger'))),
+    onsubmit: async () => {
+      const on = rows.filter((r) => r.c.input.checked);
+      if (!on.length) throw new Error('Escolha pelo menos um usuário.');
+      const r = await post('shares', { path: o.path, name: name.input.value.trim(), write: mode.input.value === 'rw', users: on.map((x) => x.a.name), passwords: Object.fromEntries(on.filter((x) => x.pw.input.value).map((x) => [x.a.name, x.pw.input.value])) });
+      if (s) toast('Compartilhamento salvo'); else shareReady(r, on.map((x) => x.a.name));
+      if (s && r.firewall) toast('O firewall do servidor pode estar bloqueando o acesso. Libere com: sudo ufw allow Samba');
+    },
+  });
+}
+function shareReady(r, users) {
+  modal({ title: 'Pasta compartilhada', cancel: 'Fechar', body: h('div', { class: 'stack' }, copyBox(address(r.name)),
+    h('p', {}, 'No Windows, abra o Explorador de Arquivos, cole este endereço na barra de cima e tecle Enter.'),
+    h('p', {}, `Quando ele pedir, entre com o usuário ${users.join(' ou ')} e a senha de rede. Marque “Lembrar minhas credenciais” para não digitar de novo.`),
+    h('p', { class: 'small muted wrap' }, `No Mac ou no Linux, use smb://${server}/${encodeURIComponent(r.name)}`),
+    r.firewall && h('p', { class: 'note warn' }, 'O firewall deste servidor está ligado e pode bloquear o acesso. No terminal, libere com: sudo ufw allow Samba')) });
+}
+const stopShare = (s) => confirmar(`Parar de compartilhar ${s.name}?`, 'A pasta deixa de aparecer na rede. Os arquivos continuam no servidor.', 'Parar de compartilhar', async () => { await api('DELETE', 'shares/' + encodeURIComponent(s.name)); toast('A pasta não está mais na rede'); });
+async function sharesDialog() {
+  let r; try { r = await get('shares'); } catch (x) { return toast(x.message); }
+  const d = modal({ title: 'Pastas compartilhadas', cancel: 'Fechar', wide: true, body: r.shares.length ? h('div', {}, r.shares.map((s) => h('div', { class: 'item' },
+    h('div', {}, h('b', {}, address(s.name)), h('div', { class: 'facts' }, h('span', { class: 'wrap' }, s.path), h('span', {}, s.write ? 'ver e alterar' : 'só ver'), h('span', {}, s.users.join(', '))), s.missing && h('p', { class: 'small' }, 'A pasta não foi encontrada: ela mudou de lugar ou o disco não está montado.')),
+    h('div', { class: 'row' }, !s.missing && btn('Configurar', () => { d.close(); shareDialog(s.path); }), btn('Parar', () => { d.close(); stopShare(s); }, 'danger')))))
+    : h('p', { class: 'muted' }, 'Nenhuma pasta compartilhada. Clique com o botão direito em uma pasta e escolha Compartilhar na rede.') });
 }
 function remove(sel) {
   const what = sel.length === 1 ? sel[0].name : count(sel.length);
@@ -201,9 +322,9 @@ async function quiet(j, ok) {
   } catch { /* a janela de progresso mostra o erro */ }
   follow(j, ok + '.');
 }
-async function paste() {
+async function paste(dest = cur) {
   if (clip.admin !== admin) return toast(clip.admin ? 'Estes itens foram escolhidos no modo administrador. Ligue o modo ou escolha de novo.' : 'Estes itens foram escolhidos fora do modo administrador. Desligue o modo ou escolha de novo.');
-  const c = clip, dest = cur, url = 'files/transfer' + q({});
+  const c = clip, url = 'files/transfer' + q({});
   const send = async (conflict) => { const r = await post(url, { paths: c.paths, path: dest, move: c.move, conflict }); if (r.conflicts) return r.conflicts; clip = null; quiet(r, c.move ? 'Movido' : 'Copiado'); return null; };
   try { const names = await send(''); if (names) ask(names, async (how) => { await send(how); }); } catch (e) { toast(e.message); }
 }
