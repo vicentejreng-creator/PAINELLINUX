@@ -18,9 +18,15 @@ const ICONS = {
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   flow: 'M4 9h5v6H4zM15 4h5v5h-5zM15 15h5v5h-5zM9 12h3M15 6.500h-3v11h3',
   git: 'M7 8v8M17 11c0 3-5 2-9 4M7 4a2 2 0 100 4 2 2 0 000-4zM7 16a2 2 0 100 4 2 2 0 000-4zM17 7a2 2 0 100 4 2 2 0 000-4z',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01', music: 'M9 18V6l10-2v12M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 16a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z',
+  archive: 'M4 4h16v5H4zM5 9v11h14V9M10 13h4', upload: 'M12 16V5M7 9l5-5 5 5M5 20h14', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', cut: 'M6 9l12 9M6 15L18 6M6 4a2.500 2.500 0 100 5 2.500 2.500 0 000-5zM6 15a2.500 2.500 0 100 5 2.500 2.500 0 000-5z',
+  pencil: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', info: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01', rows: 'M4 6h16M4 12h16M4 18h16', up: 'M12 19V5M6 11l6-6 6 6',
   play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', restart: 'M20 12a8 8 0 11-2.500-5.800M20 3v5h-5',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', logs: 'M5 6h14M5 10h14M5 14h9M5 18h9', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14',
 };
+import { filesPage } from './files.js';
+export { h, icon, btn, iconBtn, size, meter, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh, getToken };
+
 const app = document.getElementById('app');
 
 function h(tag, props = {}, ...kids) {
@@ -69,6 +75,7 @@ function toast(msg) {
 
 // ---- API ----
 let token = localStorage.getItem('painel-token');
+function getToken() { return token; }
 function setToken(t) { token = t; if (t) localStorage.setItem('painel-token', t); else localStorage.removeItem('painel-token'); }
 async function api(method, path, body) {
   let r;
@@ -147,7 +154,7 @@ function follow({ job }, okText, after) {
 let route = 'inicio', timer, seq = 0, info = {}, catalog;
 const PAGES = {
   inicio: ['Início', 'grid', home, 5], loja: ['Loja', 'store', store, 0], docker: ['Docker', 'box', dockerPage, 6],
-  discos: ['Discos', 'disk', disks, 10], ajustes: ['Ajustes', 'gear', settings, 0],
+  arquivos: ['Arquivos', 'folder', filesPage, 0], discos: ['Discos', 'disk', disks, 10], ajustes: ['Ajustes', 'gear', settings, 0],
 };
 const view = h('main', { tabindex: '-1' });
 
@@ -157,7 +164,7 @@ function shell() {
   app.replaceChildren(h('div', { class: 'shell' }, nav, view));
 }
 function go() {
-  const k = location.hash.slice(1); route = PAGES[k] ? k : 'inicio';
+  const k = location.hash.slice(1).split('/')[0]; route = PAGES[k] ? k : 'inicio';
   document.querySelectorAll('nav button').forEach((b) => (b.dataset.k === route ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   document.title = PAGES[route][0] + ' · Painel Linux';
   view.replaceChildren(h('p', { class: 'muted' }, 'Carregando…')); refresh(); scrollTo(0, 0);

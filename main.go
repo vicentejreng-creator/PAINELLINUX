@@ -34,6 +34,7 @@ type server struct {
 	apps      *apps
 	storage   *storage
 	system    *system
+	files     *files
 }
 
 func env(key, def string) string {
@@ -51,6 +52,9 @@ func main() {
 	}
 	switch cmd {
 	case "":
+	case helperArg:
+		helperMain()
+		return
 	case "version":
 		fmt.Println(version)
 		return
@@ -72,6 +76,8 @@ func main() {
 	s := &server{auth: newAuth(), terminals: newTerminals(), docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
 	s.apps = &apps{dir: filepath.Join(dataDir, "apps"), jobs: s.jobs, docker: s.docker, busy: map[string]bool{}}
 	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
+
+	s.files = newFiles(s.auth.user, s.jobs)
 
 	srv := &http.Server{Addr: env("PAINEL_ADDR", ":8088"), Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Printf("Painel Linux %s em %s", version, srv.Addr)
@@ -216,6 +222,20 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/storage/automount", adminUser, s.storage.automount)
 	priv("POST /api/storage/format", adminUser, s.storage.format)
 	priv("POST /api/storage/eject", adminUser, s.storage.eject)
+
+	priv("GET /api/files/places", anyUser, s.files.places)
+	priv("GET /api/files", anyUser, s.files.list)
+	priv("GET /api/files/text", anyUser, s.files.text)
+	priv("POST /api/files/mkdir", anyUser, s.files.change("mkdir"))
+	priv("POST /api/files/rename", anyUser, s.files.change("rename"))
+	priv("POST /api/files/chmod", anyUser, s.files.change("chmod"))
+	priv("POST /api/files/transfer", anyUser, s.files.transfer)
+	priv("POST /api/files/delete", anyUser, s.files.remove)
+	priv("POST /api/files/ticket", anyUser, s.files.ticket)
+	guard("PUT /api/files/content", anyUser, s.files.upload)
+	// Links, imagens e vídeos não enviam o token: aqui vale o ticket, que só
+	// quem tem sessão consegue e que confere a sessão de novo a cada uso.
+	mux.HandleFunc("GET /api/files/raw/{ticket}/{name}", s.files.raw)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})

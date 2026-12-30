@@ -9,6 +9,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Início:** aplicativos instalados, processador, memória, rede e espaço livre.
 - **Loja:** 12 aplicativos prontos (Jellyfin, Nextcloud, File Browser, Home Assistant e outros) ou o seu próprio `docker-compose.yml`.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
+- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
 ## Instalar
