@@ -1,0 +1,6 @@
+# Endereço e porta do painel. Depois de mudar: sudo systemctl restart painel-linux
+PAINEL_ADDR=:8088
+
+# Para usar HTTPS, informe o certificado e a chave:
+#PAINEL_CERT=/caminho/cert.pem
+#PAINEL_KEY=/caminho/chave.pem

@@ -1,0 +1,199 @@
+[
+ {
+  "id": "jellyfin",
+  "title": "Jellyfin",
+  "category": "Mídia",
+  "icon": "film",
+  "color": "#7c4dbe",
+  "port": 8096,
+  "desc": "Seus filmes, séries e músicas na TV, no celular e no navegador.",
+  "yaml": "services:\n  jellyfin:\n    image: jellyfin/jellyfin:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:8096\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"{{DATA}}/cache:/cache\"\n      - \"{{MEDIA}}:/media\"\n",
+  "note": "",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "nextcloud",
+  "title": "Nextcloud",
+  "category": "Arquivos",
+  "icon": "cloud",
+  "color": "#0a7cc4",
+  "port": 8082,
+  "desc": "Nuvem particular para arquivos, fotos, contatos e agenda.",
+  "yaml": "services:\n  app:\n    image: nextcloud:latest\n    restart: unless-stopped\n    environment:\n      MYSQL_HOST: \"db\"\n      MYSQL_DATABASE: \"nextcloud\"\n      MYSQL_USER: \"nextcloud\"\n      MYSQL_PASSWORD: \"{{SECRET}}\"\n    ports:\n      - \"{{PORT}}:80\"\n    volumes:\n      - \"{{DATA}}/html:/var/www/html\"\n    depends_on:\n      - db\n  db:\n    image: mariadb:lts\n    restart: unless-stopped\n    environment:\n      MARIADB_DATABASE: \"nextcloud\"\n      MARIADB_USER: \"nextcloud\"\n      MARIADB_PASSWORD: \"{{SECRET}}\"\n      MARIADB_RANDOM_ROOT_PASSWORD: \"yes\"\n    volumes:\n      - \"{{DATA}}/db:/var/lib/mysql\"\n",
+  "note": "O primeiro acesso cria a conta de administrador.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "filebrowser",
+  "title": "File Browser",
+  "category": "Arquivos",
+  "icon": "folder",
+  "color": "#2b7fd0",
+  "port": 8083,
+  "desc": "Navegue, envie e baixe arquivos do servidor pelo navegador.",
+  "yaml": "services:\n  filebrowser:\n    image: filebrowser/filebrowser:latest\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:80\"\n    volumes:\n      - \"{{MEDIA}}:/srv\"\n      - \"{{DATA}}/database:/database\"\n      - \"{{DATA}}/config:/config\"\n    user: \"0:0\"\n",
+  "note": "Usuário admin. A senha inicial aparece nos logs do container.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "syncthing",
+  "title": "Syncthing",
+  "category": "Arquivos",
+  "icon": "sync",
+  "color": "#1387a8",
+  "port": 8384,
+  "desc": "Mantém pastas iguais entre computadores e celulares, sem nuvem.",
+  "yaml": "services:\n  syncthing:\n    image: syncthing/syncthing:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"1000\"\n      PGID: \"1000\"\n    ports:\n      - \"{{PORT}}:8384\"\n      - \"22000:22000/tcp\"\n      - \"22000:22000/udp\"\n      - \"21027:21027/udp\"\n    volumes:\n      - \"{{DATA}}:/var/syncthing\"\n",
+  "note": "Defina uma senha no primeiro acesso.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "qbittorrent",
+  "title": "qBittorrent",
+  "category": "Mídia",
+  "icon": "download",
+  "color": "#3465a4",
+  "port": 8081,
+  "desc": "Gerenciador de downloads torrent com interface web.",
+  "yaml": "services:\n  qbittorrent:\n    image: linuxserver/qbittorrent:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"1000\"\n      PGID: \"1000\"\n      TZ: \"{{TZ}}\"\n      WEBUI_PORT: \"{{PORT}}\"\n    ports:\n      - \"{{PORT}}:{{PORT}}\"\n      - \"6881:6881/tcp\"\n      - \"6881:6881/udp\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "note": "Usuário admin. A senha temporária aparece nos logs do container.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "homeassistant",
+  "title": "Home Assistant",
+  "category": "Casa",
+  "icon": "home",
+  "color": "#0f8fc7",
+  "port": 8123,
+  "desc": "Automação da casa: luzes, sensores, câmeras e tomadas.",
+  "yaml": "services:\n  homeassistant:\n    image: homeassistant/home-assistant:stable\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"/run/dbus:/run/dbus:ro\"\n    network_mode: host\n",
+  "note": "Usa a rede do servidor para achar os aparelhos, por isso a porta 8123 é fixa.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "uptimekuma",
+  "title": "Uptime Kuma",
+  "category": "Monitoramento",
+  "icon": "pulse",
+  "color": "#2f9e6b",
+  "port": 3001,
+  "desc": "Avisa quando um site ou serviço sai do ar.",
+  "yaml": "services:\n  uptimekuma:\n    image: louislam/uptime-kuma:2\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:3001\"\n    volumes:\n      - \"{{DATA}}:/app/data\"\n",
+  "note": "",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "adguard",
+  "title": "AdGuard Home",
+  "category": "Rede",
+  "icon": "shield",
+  "color": "#4b9a52",
+  "port": 3000,
+  "desc": "Bloqueia anúncios e rastreadores em toda a rede.",
+  "yaml": "services:\n  adguard:\n    image: adguard/adguardhome:latest\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:3000\"\n      - \"53:53/tcp\"\n      - \"53:53/udp\"\n    volumes:\n      - \"{{DATA}}/work:/opt/adguardhome/work\"\n      - \"{{DATA}}/conf:/opt/adguardhome/conf\"\n",
+  "note": "No assistente inicial, mantenha a interface web na porta 3000. Precisa da porta 53 livre: no Ubuntu, o systemd-resolved costuma ocupá-la.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "nginxproxymanager",
+  "title": "Nginx Proxy Manager",
+  "category": "Rede",
+  "icon": "globe",
+  "color": "#c9553d",
+  "port": 81,
+  "desc": "Domínios próprios e certificados HTTPS para os seus aplicativos.",
+  "yaml": "services:\n  npm:\n    image: jc21/nginx-proxy-manager:latest\n    restart: unless-stopped\n    ports:\n      - \"80:80\"\n      - \"443:443\"\n      - \"{{PORT}}:81\"\n    volumes:\n      - \"{{DATA}}/data:/data\"\n      - \"{{DATA}}/letsencrypt:/etc/letsencrypt\"\n",
+  "note": "Precisa das portas 80 e 443 livres.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "n8n",
+  "title": "n8n",
+  "category": "Automação",
+  "icon": "flow",
+  "color": "#d6456b",
+  "port": 5678,
+  "desc": "Conecta serviços e automatiza tarefas com fluxos visuais.",
+  "yaml": "services:\n  n8n:\n    image: n8nio/n8n:latest\n    restart: unless-stopped\n    environment:\n      GENERIC_TIMEZONE: \"{{TZ}}\"\n      TZ: \"{{TZ}}\"\n      N8N_SECURE_COOKIE: \"false\"\n    ports:\n      - \"{{PORT}}:5678\"\n    volumes:\n      - \"n8n:/home/node/.n8n\"\nvolumes:\n  n8n:\n",
+  "note": "",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "gitea",
+  "title": "Gitea",
+  "category": "Desenvolvimento",
+  "icon": "git",
+  "color": "#5b8c2a",
+  "port": 3002,
+  "desc": "Servidor Git leve, com interface parecida com a do GitHub.",
+  "yaml": "services:\n  gitea:\n    image: gitea/gitea:latest\n    restart: unless-stopped\n    environment:\n      USER_UID: \"1000\"\n      USER_GID: \"1000\"\n    ports:\n      - \"{{PORT}}:3000\"\n      - \"2222:22\"\n    volumes:\n      - \"{{DATA}}:/data\"\n",
+  "note": "",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "portainer",
+  "title": "Portainer",
+  "category": "Desenvolvimento",
+  "icon": "box",
+  "color": "#1b8fb8",
+  "port": 9000,
+  "desc": "Gerenciamento avançado de Docker, para quem quer mais detalhes.",
+  "yaml": "services:\n  portainer:\n    image: portainer/portainer-ce:latest\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:9000\"\n    volumes:\n      - \"/var/run/docker.sock:/var/run/docker.sock\"\n      - \"{{DATA}}:/data\"\n",
+  "note": "Tem controle total do Docker. Crie a senha logo após instalar.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ }
+]

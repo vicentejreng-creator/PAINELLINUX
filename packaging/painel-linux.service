@@ -1,0 +1,16 @@
+[Unit]
+Description=Painel Linux (Docker e discos)
+After=network-online.target docker.service local-fs.target
+Wants=network-online.target
+
+[Service]
+# Roda como root e sem isolamento de sistema de arquivos: montar discos precisa
+# acontecer no mesmo espaço de montagem do sistema.
+ExecStart=/usr/bin/painel-linux
+EnvironmentFile=-/etc/default/painel-linux
+Environment=HOME=/root
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

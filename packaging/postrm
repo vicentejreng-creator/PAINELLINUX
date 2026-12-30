@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if [ "$1" = purge ]; then
+	# Apaga só o acesso. Os aplicativos e seus dados ficam em /var/lib/painel-linux/apps.
+	rm -f /var/lib/painel-linux/auth.json /var/lib/painel-linux/setup-code
+fi

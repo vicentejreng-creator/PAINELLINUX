@@ -1,0 +1,161 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+const lsblkSample = `{"blockdevices":[
+ {"name":"sda","path":"/dev/sda","type":"disk","size":100,"children":[
+   {"name":"sda1","path":"/dev/sda1","type":"part","size":1,"fstype":"vfat","mountpoints":["/boot/efi"]},
+   {"name":"sda2","path":"/dev/sda2","type":"part","size":99,"fstype":"ext4","uuid":"r","mountpoints":["/"]}]},
+ {"name":"sdb","path":"/dev/sdb","type":"disk","size":100,"children":[
+   {"name":"sdb1","path":"/dev/sdb1","type":"part","size":99,"fstype":"ext4","uuid":"d","mountpoints":["/mnt/dados"]}]},
+ {"name":"sdc","path":"/dev/sdc","type":"disk","size":100,"children":[
+   {"name":"sdc1","path":"/dev/sdc1","type":"part","size":99,"fstype":"swap","mountpoints":["[SWAP]"]}]},
+ {"name":"sdd","path":"/dev/sdd","type":"disk","size":100,"fstype":"LVM2_member","mountpoints":[null]},
+ {"name":"sde","path":"/dev/sde","type":"disk","size":100,"children":[
+   {"name":"sde1","path":"/dev/sde1","type":"part","size":99,"fstype":"crypto_LUKS","mountpoints":[null],"children":[
+     {"name":"cofre","path":"/dev/mapper/cofre","type":"crypt","size":98,"fstype":"ext4","mountpoints":[null]}]}]},
+ {"name":"sdf","path":"/dev/sdf","type":"disk","size":100,"fstype":"btrfs","uuid":"b","mountpoints":["/mnt/pool"]},
+ {"name":"sdg","path":"/dev/sdg","type":"disk","size":100,"fstype":"btrfs","uuid":"b","mountpoints":[null]},
+ {"name":"sdh","path":"/dev/sdh","type":"disk","size":100,"mountpoint":null},
+ {"name":"sdi","path":"/dev/sdi","type":"disk","size":100,"fstype":"ext4","mountpoint":"/home"},
+ {"name":"sdj","path":"/dev/sdj","type":"disk","size":100,"fstype":"zfs_member","mountpoints":[null]}]}`
+
+func TestProtection(t *testing.T) {
+	disks, err := parseLsblk([]byte(lsblkSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type want struct{ system, locked bool }
+	wants := map[string]want{
+		"sda": {true, true}, "sdb": {false, false}, "sdc": {true, true}, "sdd": {false, true}, "sde": {false, true},
+		"sdf": {false, false}, "sdg": {false, true}, "sdh": {false, false}, "sdi": {true, true}, "sdj": {false, true},
+	}
+	u := mountedByUUID(disks)
+	for _, d := range disks {
+		sys, why := protection(d, "/var/lib/docker", u)
+		if got := (want{sys, why != ""}); got != wants[d.Name] {
+			t.Errorf("%s: %+v (%s), esperado %+v", d.Name, got, why, wants[d.Name])
+		}
+	}
+	if _, why := protection(disks[1], "/mnt/dados/docker", u); why == "" {
+		t.Error("disco com os dados do Docker deveria estar protegido")
+	}
+}
+
+func TestUserMount(t *testing.T) {
+	for p, want := range map[string]bool{"/mnt/a": true, "/media/u/x": true, "/": false, "/mnt": false, "/mnt/../etc": false, "/mntx/a": false, "/home": false} {
+		if userMount(p) != want {
+			t.Errorf("userMount(%q) != %v", p, want)
+		}
+	}
+}
+
+func TestFstab(t *testing.T) {
+	orig := "# comentário\nUUID=r / ext4 defaults 0 1\nUUID=manual /mnt/x ext4 defaults 0 2"
+	added := fstabAdd(orig, "novo", "/mnt/novo", "ext4")
+	if !strings.HasPrefix(added, orig+"\n") || !strings.Contains(added, "nofail") {
+		t.Fatalf("fstab alterado de forma inesperada:\n%s", added)
+	}
+	if has, managed := fstabHas(added, "novo"); !has || !managed {
+		t.Error("linha nova não reconhecida")
+	}
+	if has, managed := fstabHas(added, "manual"); !has || managed {
+		t.Error("linha manual não pode ser tratada como do painel")
+	}
+	if got := fstabRemove(added, "novo"); got != orig+"\n" {
+		t.Errorf("remoção não voltou ao original: %q", got)
+	}
+	if got := fstabRemove(added, "manual"); got != added {
+		t.Error("linha manual foi removida")
+	}
+}
+
+func TestMkfsRejectsBadLabel(t *testing.T) {
+	for _, l := range []string{"", "-F", "a b", "../x", "nome-comprido-demais"} {
+		if _, err := mkfsCmd("exfat", l, "/dev/x"); err == nil {
+			t.Errorf("aceitou o nome %q", l)
+		}
+	}
+}
+
+func TestAuth(t *testing.T) {
+	a, err := newAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(h handler, body string) (string, error) {
+		v, err := h(httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		if err != nil {
+			return "", err
+		}
+		return v.(map[string]string)["token"], nil
+	}
+	if _, err := do(a.setup, `{"code":"errado","user":"a","password":"12345678"}`); err == nil {
+		t.Fatal("aceitou código errado")
+	}
+	tok, err := do(a.setup, `{"code":"`+strings.ToLower(a.code)+`","user":"admin","password":"12345678"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	if a.valid(r) {
+		t.Error("aceitou pedido sem token")
+	}
+	r.Header.Set("Authorization", "Bearer "+tok)
+	if !a.valid(r) {
+		t.Error("recusou token válido")
+	}
+	if _, err := do(a.setup, `{"code":"","user":"x","password":"12345678"}`); err == nil {
+		t.Error("permitiu configurar duas vezes")
+	}
+	// Reabrir do disco e entrar.
+	b, err := newAuth(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err != nil {
+		t.Error(err)
+	}
+	for range maxFails {
+		do(b.login, `{"user":"admin","password":"errada"}`)
+	}
+	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err == nil || err.(*httpError).code != 429 {
+		t.Errorf("limite de tentativas não funcionou: %v", err)
+	}
+}
+
+func TestCatalog(t *testing.T) {
+	var c []struct{ ID, Title, YAML, Icon string }
+	if err := json.Unmarshal(catalogJSON, &c); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := os.ReadFile("web/app.js")
+	ph := regexp.MustCompile(`{{(\w+)}}`)
+	for _, a := range c {
+		if !reApp.MatchString(a.ID) {
+			t.Errorf("id inválido: %s", a.ID)
+		}
+		if !strings.Contains(string(js), "  "+a.Icon+": '") && !strings.Contains(string(js), " "+a.Icon+": '") {
+			t.Errorf("%s: ícone %s não existe", a.ID, a.Icon)
+		}
+		for _, m := range ph.FindAllStringSubmatch(a.YAML, -1) {
+			if !strings.Contains("PORT DATA MEDIA SECRET TZ", m[1]) {
+				t.Errorf("%s: campo desconhecido %s", a.ID, m[1])
+			}
+		}
+	}
+}
+
+func TestDemux(t *testing.T) {
+	in := []byte("\x01\x00\x00\x00\x00\x00\x00\x03oi\n\x02\x00\x00\x00\x00\x00\x00\x02ab")
+	if got := string(demux(in)); got != "oi\nab" {
+		t.Errorf("%q", got)
+	}
+}
