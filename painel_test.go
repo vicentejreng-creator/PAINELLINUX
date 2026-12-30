@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 const lsblkSample = `{"blockdevices":[
@@ -243,5 +244,41 @@ func TestDemux(t *testing.T) {
 	in := []byte("\x01\x00\x00\x00\x00\x00\x00\x03oi\n\x02\x00\x00\x00\x00\x00\x00\x02ab")
 	if got := string(demux(in)); got != "oi\nab" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	const stat = "cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 50 0 50 350 50 0 0 0\ncpu2 50 0 50 350 50 0 0 0\nintr 1 2 3 4 5\n"
+	all, names, cores := parseCPU(stat)
+	if all != (cpuTime{800, 1000}) || len(names) != 2 || names[1] != "cpu2" || cores["cpu0"] != (cpuTime{400, 500}) {
+		t.Errorf("cpu: %+v %v %+v", all, names, cores)
+	}
+	if v := (cpuTime{850, 1200}).busy(all); v != 75 {
+		t.Errorf("uso = %v, esperado 75", v)
+	}
+	if v := all.busy(all); v != 0 {
+		t.Errorf("sem tempo decorrido, uso = %v", v)
+	}
+
+	m := parseMem("MemTotal: 1000 kB\nMemFree: 200 kB\nMemAvailable: 600 kB\nSwapTotal: 100 kB\nSwapFree: 75 kB\n")
+	if m != (memInfo{1000 << 10, 400 << 10, 400 << 10, 100 << 10, 25 << 10}) {
+		t.Errorf("memória: %+v", m)
+	}
+	// O livre pode passar do disponível quando a reserva do kernel é grande.
+	if m := parseMem("MemTotal: 100 kB\nMemFree: 90 kB\nMemAvailable: 80 kB\n"); m.cache != 0 {
+		t.Errorf("cache = %d", m.cache)
+	}
+
+	const ds = "8 0 sda 9 0 10 0 9 0 20 0 0 0 0\n8 1 sda1 9 0 10 0 9 0 20 0 0 0 0\n253 0 dm-0 9 0 10 0 9 0 20 0 0 0 0\n"
+	if r, w := parseDiskstats(ds, func(n string) bool { return n == "sda" }); r != 5120 || w != 10240 {
+		t.Errorf("disco: %d lidos, %d gravados", r, w)
+	}
+
+	var h history
+	for i := range histLen + 10 {
+		h.add(time.UnixMilli(int64(i)), &sysInfo{})
+	}
+	if len(h.Time) != histLen || len(h.Write) != histLen || h.Time[histLen-1] != histLen+9 {
+		t.Errorf("histórico com %d amostras", len(h.Time))
 	}
 }

@@ -4,10 +4,11 @@
   --shadow:0 1px 2px #14303412,0 6px 20px #1430340d;--radius:14px;
   font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:var(--text);background:var(--bg)
 }
-@media (prefers-color-scheme:dark){:root{
+:root{color-scheme:light}
+:root:not([data-theme=light]){color-scheme:dark;
   --bg:#0e181a;--panel:#172427;--soft:#1f2f32;--line:#2d4145;--text:#e4eeee;--muted:#9cb0b2;
   --accent:#4fbdb3;--accent-text:#06201e;--accent-soft:#1c3f3d;--ok:#66c791;--warn:#e5b252;--bad:#f08a80;--bad-soft:#40211f;--warn-soft:#3a2e15;--shadow:none
-}}
+}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;min-height:100vh}
 h1,h2,h3,p{margin:0}
@@ -30,11 +31,9 @@ main{padding:28px 32px 60px;max-width:1240px;width:100%}
 .head{margin-bottom:22px}
 
 .card{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
-.home{display:grid;grid-template-columns:300px minmax(0,1fr);gap:28px;align-items:start}
-.clock{font-size:2.6rem;font-weight:300;line-height:1.1;letter-spacing:-.02em}
+.clock{font-size:2rem;font-weight:300;line-height:1.1;letter-spacing:-.02em}
 .meter{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}.meter>i{display:block;height:100%;background:var(--accent);border-radius:4px}
 .meter.hot>i{background:var(--bad)}
-.spark{display:block;width:100%;height:44px;fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}
 .apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
 .app{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:20px 10px 14px}
 .app a.open{color:inherit;text-decoration:none;font-weight:600;max-width:100%}
@@ -88,7 +87,6 @@ dialog footer{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .login{min-height:100vh;display:grid;place-items:center;padding:20px}.login form{width:min(390px,100%);padding:30px;display:grid;gap:16px}.login img{width:46px}
 code{font:.92em ui-monospace,Menlo,Consolas,monospace;background:var(--soft);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
 
-@media (max-width:900px){.home{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
   .shell{grid-template-columns:minmax(0,1fr)}main{padding:20px 16px 100px}
   nav{position:fixed;inset:auto 0 0 0;height:auto;flex-direction:row;justify-content:space-around;background:var(--panel);border-top:1px solid var(--line);padding:6px;z-index:5}
