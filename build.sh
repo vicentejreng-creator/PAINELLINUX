@@ -24,8 +24,8 @@ Architecture: $arch
 Maintainer: Painel Linux <painel-linux@localhost>
 Section: admin
 Priority: optional
-Depends: util-linux, mount, e2fsprogs, parted
-Recommends: exfatprogs, ntfs-3g, smartmontools, udisks2
+Depends: util-linux, mount, libc-bin, libpam-modules-bin, e2fsprogs, parted
+Recommends: sudo, libpam-systemd, exfatprogs, ntfs-3g, smartmontools, udisks2
 Suggests: docker-ce | docker.io
 Description: Painel web para gerenciar Docker e discos
  Instala e controla aplicativos Docker e gerencia discos internos e externos

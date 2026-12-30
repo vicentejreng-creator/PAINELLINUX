@@ -9,6 +9,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Início:** aplicativos instalados, processador, memória, rede e espaço livre.
 - **Loja:** 12 aplicativos prontos (Jellyfin, Nextcloud, File Browser, Home Assistant e outros) ou o seu próprio `docker-compose.yml`.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
+- **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
 ## Instalar
@@ -22,7 +23,7 @@ sudo ./install.sh
 ```
 
 O instalador mantém o Docker que já existir; se não houver, instala. No final
-ele mostra o endereço (porta 8088) e o código do primeiro acesso.
+ele mostra o endereço (porta 8088). Entre com o mesmo usuário e senha do Linux.
 
 Para atualizar, repita os passos com a versão nova. Para remover:
 `sudo apt remove painel-linux`. Aplicativos e dados continuam no servidor.
@@ -31,14 +32,31 @@ Para atualizar, repita os passos com a versão nova. Para remover:
 
 | Para | Comando |
 | --- | --- |
-| Ver o código do primeiro acesso | `sudo painel-linux codigo` |
-| Esqueci a senha | `sudo painel-linux redefinir-senha` |
+| Trocar ou redefinir uma senha | `sudo passwd USUARIO` |
+| Dar acesso só ao Docker | `sudo usermod -aG docker USUARIO` |
+| Tornar administrador | `sudo usermod -aG sudo USUARIO` |
 | Ver o registro do painel | `sudo journalctl -u painel-linux` |
 | Mudar a porta ou ativar HTTPS | editar `/etc/default/painel-linux` |
 
+## Usuários e permissões
+
+O painel não tem contas próprias: usa as contas locais do Linux, e cada uma pode
+nele o que já pode no servidor.
+
+| Conta no Linux | No painel |
+| --- | --- |
+| root, ou quem pode virar root pelo `sudo` | tudo |
+| quem acessa o Docker (grupo `docker`) | aplicativos e Docker; discos só para consulta |
+| as demais | uso do sistema e discos, só para consulta |
+
+Todas têm o terminal, com as permissões da própria conta. Uma mudança de grupo,
+de `sudo` ou de senha vale na hora, e trocar a senha desconecta as sessões abertas.
+Contas sem senha, bloqueadas, vencidas ou com shell `nologin` não entram.
+O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do painel.
+
 ## Segurança
 
-- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta 8088 na internet.** Sem certificado configurado, a senha trafega sem criptografia na rede.
+- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta 8088 na internet.** Sem certificado configurado, a senha do Linux e o que você digita no terminal trafegam sem criptografia na rede.
 - Discos do sistema, com swap, com os dados do Docker ou em LVM, RAID ou ZFS não podem ser formatados.
 - Formatar exige digitar o nome do disco. O painel recusa se o disco tiver mudado desde que a tela abriu ou se algum container o estiver usando.
 - Desinstalar um aplicativo não apaga os dados dele.
@@ -52,7 +70,8 @@ Para atualizar, repita os passos com a versão nova. Para remover:
 
 ## Desenvolver
 
-Precisa de Go 1.24 ou mais novo, sem outras dependências.
+Precisa de Go 1.24 ou mais novo, sem outras dependências. O terminal usa o
+[xterm.js](https://xtermjs.org) (licença MIT), incluído em `web/vendor/`.
 
 ```sh
 go test ./...
