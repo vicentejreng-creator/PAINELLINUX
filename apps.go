@@ -27,6 +27,7 @@ type appMeta struct {
 	Icon  string `json:"icon"`
 	Color string `json:"color"`
 	Port  int    `json:"port"`
+	Path  string `json:"path,omitempty"`
 	Data  string `json:"data,omitempty"`
 	Note  string `json:"note,omitempty"`
 }

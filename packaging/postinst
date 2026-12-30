@@ -1,9 +1,28 @@
 #!/bin/sh
 set -e
+# Diz se a instalação foi pedida dentro do terminal web do próprio painel.
+in_web_terminal() {
+	p=$$
+	while [ "${p:-0}" -gt 1 ]; do
+		if [ "$(cat "/proc/$p/comm" 2>/dev/null)" = painel-linux ]; then return 0; fi
+		p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)
+	done
+	return 1
+}
+if [ "$1" = configure ]; then
+	# Senha própria das versões até 0.1.0; hoje o acesso é pelas contas do Linux.
+	rm -f /var/lib/painel-linux/auth.json /var/lib/painel-linux/setup-code
+fi
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
 	if [ -z "$2" ]; then systemctl enable painel-linux.service; fi
 	if [ -z "$2" ] || systemctl is-enabled --quiet painel-linux.service; then
-		systemctl restart painel-linux.service
+		if in_web_terminal; then
+			# Reiniciar agora fecharia o terminal e mataria o apt no meio.
+			systemd-run --quiet --on-active=20 --timer-property=AccuracySec=1s systemctl restart painel-linux.service
+			echo "O painel reinicia em 20 segundos e este terminal web vai fechar."
+		else
+			systemctl restart painel-linux.service
+		fi
 	fi
 fi

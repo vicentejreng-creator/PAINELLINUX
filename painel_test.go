@@ -1,12 +1,14 @@
 package main
 
 import (
-	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const lsblkSample = `{"blockdevices":[
@@ -85,71 +87,233 @@ func TestMkfsRejectsBadLabel(t *testing.T) {
 	}
 }
 
-func TestAuth(t *testing.T) {
-	a, err := newAuth(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+func testServer(t *testing.T) *server {
+	t.Helper()
+	users := map[string]*linuxUser{
+		"chefe": {Name: "chefe", UID: 1000, Admin: true},
+		"dock":  {Name: "dock", UID: 1001, Groups: []uint32{1001, 4242}},
+		"comum": {Name: "comum", UID: 1002, Groups: []uint32{1002}},
 	}
-	do := func(h handler, body string) (string, error) {
-		v, err := h(httptest.NewRequest("POST", "/", strings.NewReader(body)))
-		if err != nil {
-			return "", err
+	a := newAuth()
+	a.password = func(name, pw string) (bool, error) { return pw == "certa", nil }
+	a.lookup = func(name string) (*linuxUser, error) {
+		if u := users[name]; u != nil {
+			return u, nil
 		}
-		return v.(map[string]string)["token"], nil
+		return nil, errNoUser
 	}
-	if _, err := do(a.setup, `{"code":"errado","user":"a","password":"12345678"}`); err == nil {
-		t.Fatal("aceitou código errado")
-	}
-	tok, err := do(a.setup, `{"code":"`+strings.ToLower(a.code)+`","user":"admin","password":"12345678"}`)
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	d := newDocker(sock)
+	return &server{auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{}, catalog: newCatalog(filepath.Join(t.TempDir(), "catalog.json"), "off"),
+		apps: &apps{dir: t.TempDir(), docker: d}, storage: &storage{docker: d, fstab: "/dev/null"}}
+}
+
+func login(a *auth, name, pw string) (string, error) {
+	v, err := a.login(httptest.NewRequest("POST", "/", strings.NewReader(`{"user":"`+name+`","password":"`+pw+`"}`)))
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
+	return v.(map[string]string)["token"], nil
+}
+
+func withToken(tok string) *http.Request {
 	r := httptest.NewRequest("GET", "/", nil)
-	if a.valid(r) {
+	r.Header.Set("Authorization", "Bearer "+tok)
+	return r
+}
+
+func TestAuth(t *testing.T) {
+	a := testServer(t).auth
+	if a.user(httptest.NewRequest("GET", "/", nil)) != nil {
 		t.Error("aceitou pedido sem token")
 	}
-	r.Header.Set("Authorization", "Bearer "+tok)
-	if !a.valid(r) {
-		t.Error("recusou token válido")
-	}
-	if _, err := do(a.setup, `{"code":"","user":"x","password":"12345678"}`); err == nil {
-		t.Error("permitiu configurar duas vezes")
-	}
-	// Reabrir do disco e entrar.
-	b, err := newAuth(a.dir)
+	tok, err := login(a, "comum", "certa")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err != nil {
-		t.Error(err)
+	if u := a.user(withToken(tok)); u == nil || u.Name != "comum" {
+		t.Fatalf("usuário da sessão: %+v", u)
 	}
-	for range maxFails {
-		do(b.login, `{"user":"admin","password":"errada"}`)
+	for _, n := range []string{"ninguem", "-comum", "a:b", "../x"} {
+		if _, err := login(a, n, "certa"); err == nil {
+			t.Errorf("entrou como %q", n)
+		}
 	}
-	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err == nil || err.(*httpError).code != 429 {
+	// Trocar a senha no Linux derruba as sessões antigas.
+	a.users = map[string]cachedUser{}
+	a.lookup = func(string) (*linuxUser, error) {
+		return &linuxUser{Name: "comum", secret: [32]byte{1}}, nil
+	}
+	if a.user(withToken(tok)) != nil {
+		t.Error("sessão continuou valendo depois da troca de senha")
+	}
+}
+
+// Quem tem uma conta não pode usá-la para testar a senha dos outros sem limite.
+func TestLoginLimit(t *testing.T) {
+	a := testServer(t).auth
+	for i := range maxFails {
+		if _, err := login(a, "chefe", "errada"); err.(*httpError).code != 403 {
+			t.Fatalf("tentativa %d: %v", i, err)
+		}
+		if i < maxFails-1 {
+			if _, err := login(a, "comum", "certa"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := login(a, "chefe", "certa"); err == nil || err.(*httpError).code != 429 {
 		t.Errorf("limite de tentativas não funcionou: %v", err)
 	}
 }
 
-func TestCatalog(t *testing.T) {
-	var c []struct{ ID, Title, YAML, Icon string }
-	if err := json.Unmarshal(catalogJSON, &c); err != nil {
+func TestPermissions(t *testing.T) {
+	s := testServer(t)
+	if err := os.WriteFile(s.docker.socket, nil, 0o660); err != nil {
 		t.Fatal(err)
 	}
-	js, _ := os.ReadFile("web/app.js")
-	ph := regexp.MustCompile(`{{(\w+)}}`)
-	for _, a := range c {
-		if !reApp.MatchString(a.ID) {
-			t.Errorf("id inválido: %s", a.ID)
-		}
-		if !strings.Contains(string(js), "  "+a.Icon+": '") && !strings.Contains(string(js), " "+a.Icon+": '") {
-			t.Errorf("%s: ícone %s não existe", a.ID, a.Icon)
-		}
-		for _, m := range ph.FindAllStringSubmatch(a.YAML, -1) {
-			if !strings.Contains("PORT DATA MEDIA SECRET TZ", m[1]) {
-				t.Errorf("%s: campo desconhecido %s", a.ID, m[1])
+	if err := os.Chown(s.docker.socket, -1, 4242); err != nil {
+		t.Skip("precisa de root para mudar o grupo do socket")
+	}
+	_ = os.Chmod(s.docker.socket, 0o660)
+	h := s.routes()
+	for _, c := range []struct {
+		path               string
+		chefe, dock, comum bool
+	}{
+		{"GET /api/me", true, true, true},
+		{"GET /api/system", true, true, true},
+		{"GET /api/docker/containers", true, true, false},
+		{"GET /api/apps", true, true, false},
+		{"POST /api/apps", true, true, false},
+		{"GET /api/catalog", true, true, true},
+		{"POST /api/catalog/refresh", true, true, false},
+		{"POST /api/storage/mount", true, false, false},
+		{"POST /api/storage/format", true, false, false},
+		{"GET /api/storage/sda/smart", true, false, false},
+	} {
+		for name, want := range map[string]bool{"chefe": c.chefe, "dock": c.dock, "comum": c.comum} {
+			tok, err := login(s.auth, name, "certa")
+			if err != nil {
+				t.Fatal(err)
+			}
+			method, path, _ := strings.Cut(c.path, " ")
+			r := httptest.NewRequest(method, path, strings.NewReader("x"))
+			r.Header.Set("Authorization", "Bearer "+tok)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if (w.Code != 403) != want {
+				t.Errorf("%s como %s: %d", c.path, name, w.Code)
 			}
 		}
+	}
+}
+
+func TestParsePasswd(t *testing.T) {
+	u, err := parsePasswd("ana:x:1000:1001:Ana,,,:/home/ana:/bin/bash", "ana")
+	if err != nil || u.UID != 1000 || u.GID != 1001 || u.Home != "/home/ana" || u.Shell != "/bin/bash" {
+		t.Errorf("%+v %v", u, err)
+	}
+	if _, err := parsePasswd("root:x:0:0:root:/root:/bin/bash", "0"); err == nil {
+		t.Error("aceitou uid no lugar do nome")
+	}
+}
+
+func TestCatalog(t *testing.T) {
+	apps, skipped, err := parseCatalog(catalogJSON)
+	if err != nil || len(skipped) > 0 {
+		t.Fatal(err, skipped)
+	}
+	js, _ := os.ReadFile("web/app.js")
+	for _, a := range apps {
+		if !strings.Contains(string(js), " "+a.Icon+": '") {
+			t.Errorf("%s: ícone %s não existe", a.ID, a.Icon)
+		}
+		// Sem tela, sem porta para escolher; com porta escolhida, tem que haver tela.
+		if a.Port == 0 && strings.Contains(a.YAML, "{{PORT}}") {
+			t.Errorf("%s: usa PORT mas não informa a porta padrão", a.ID)
+		}
+		if a.Media != strings.Contains(a.YAML, "{{MEDIA}}") {
+			t.Errorf("%s: media não combina com o yaml", a.ID)
+		}
+		for _, f := range a.Fields {
+			if !strings.Contains(a.YAML, `"{{`+f.Key+`}}"`) {
+				t.Errorf("%s: o campo %s precisa aparecer entre aspas duplas no yaml", a.ID, f.Key)
+			}
+		}
+	}
+}
+
+func TestParseCatalogSkipsBadApps(t *testing.T) {
+	ok := `{"id":"bom","title":"Bom","category":"X","yaml":"a: {{PORT}}","arch":["amd64"]}`
+	apps, skipped, err := parseCatalog([]byte(`[` + ok + `,` + ok + `,
+		{"id":"../x","title":"a","category":"X","yaml":"a","arch":["amd64"]},
+		{"id":"campo","title":"a","category":"X","yaml":"{{NADA}}","arch":["amd64"]},
+		{"id":"link","title":"a","category":"X","yaml":"a","arch":["amd64"],"path":"@evil.com"},
+		{"id":"tipo","port":"oitenta"},
+		{"id":"futuro","format":99,"yaml":{"novo":true}}]`))
+	if err != nil || len(apps) != 1 || apps[0].ID != "bom" || len(skipped) != 6 {
+		t.Fatalf("%v %v %v", apps, skipped, err)
+	}
+	for _, b := range []string{``, `<html>`, `{}`, `[]`, `[{"id":"x"}]`} {
+		if _, _, err := parseCatalog([]byte(b)); err == nil {
+			t.Errorf("aceitou %q", b)
+		}
+	}
+}
+
+func TestCatalogRefresh(t *testing.T) {
+	list := func(id string) string {
+		return `[{"id":"` + id + `","title":"T","category":"X","yaml":"a","arch":["amd64"]}]`
+	}
+	body, code, hits304 := list("um"), 200, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tag := `"` + strings.ReplaceAll(body[:min(len(body), 20)], `"`, "") + `"`
+		if code == 200 && r.Header.Get("If-None-Match") == tag {
+			hits304++
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("ETag", tag)
+		w.WriteHeader(code)
+		io.WriteString(w, body)
+	}))
+	file := t.TempDir() + "/catalog.json"
+	first := func(c *catalog) string { return c.apps[0].ID }
+
+	c := newCatalog(file, srv.URL)
+	if len(c.apps) < 2 {
+		t.Fatal("deveria começar com a lista interna")
+	}
+	if _, err := c.get(nil); err != nil || first(c) != "um" {
+		t.Fatalf("não buscou a lista: %v %s", err, first(c))
+	}
+	if err := c.refresh(t.Context()); err != nil || hits304 != 1 {
+		t.Errorf("deveria aproveitar o ETag: %v, %d", err, hits304)
+	}
+	for _, bad := range []struct {
+		code int
+		body string
+	}{{500, list("x")}, {200, "<html>"}, {200, "[]"}, {200, strings.Repeat(" ", maxCatalog+1)}} {
+		code, body = bad.code, bad.body
+		if err := c.refresh(t.Context()); err == nil || first(c) != "um" || c.err == "" {
+			t.Errorf("lista ruim (%d) substituiu a boa", bad.code)
+		}
+	}
+	srv.Close()
+	// Sem rede, reabrir usa a cópia em disco.
+	if d := newCatalog(file, srv.URL); first(d) != "um" || d.updated.IsZero() {
+		t.Error("não usou a cópia em disco")
+	}
+	// Outro endereço, busca desligada ou outra versão do painel: usa a interna.
+	if first(newCatalog(file, "http://outro")) == "um" || first(newCatalog(file, "off")) == "um" {
+		t.Error("usou a cópia de outro endereço")
+	}
+	old := version
+	version = "nova"
+	defer func() { version = old }()
+	if first(newCatalog(file, srv.URL)) == "um" {
+		t.Error("depois de atualizar o painel, uma cópia velha escondeu a lista nova")
 	}
 }
 
@@ -157,5 +321,41 @@ func TestDemux(t *testing.T) {
 	in := []byte("\x01\x00\x00\x00\x00\x00\x00\x03oi\n\x02\x00\x00\x00\x00\x00\x00\x02ab")
 	if got := string(demux(in)); got != "oi\nab" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	const stat = "cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 50 0 50 350 50 0 0 0\ncpu2 50 0 50 350 50 0 0 0\nintr 1 2 3 4 5\n"
+	all, names, cores := parseCPU(stat)
+	if all != (cpuTime{800, 1000}) || len(names) != 2 || names[1] != "cpu2" || cores["cpu0"] != (cpuTime{400, 500}) {
+		t.Errorf("cpu: %+v %v %+v", all, names, cores)
+	}
+	if v := (cpuTime{850, 1200}).busy(all); v != 75 {
+		t.Errorf("uso = %v, esperado 75", v)
+	}
+	if v := all.busy(all); v != 0 {
+		t.Errorf("sem tempo decorrido, uso = %v", v)
+	}
+
+	m := parseMem("MemTotal: 1000 kB\nMemFree: 200 kB\nMemAvailable: 600 kB\nSwapTotal: 100 kB\nSwapFree: 75 kB\n")
+	if m != (memInfo{1000 << 10, 400 << 10, 400 << 10, 100 << 10, 25 << 10}) {
+		t.Errorf("memória: %+v", m)
+	}
+	// O livre pode passar do disponível quando a reserva do kernel é grande.
+	if m := parseMem("MemTotal: 100 kB\nMemFree: 90 kB\nMemAvailable: 80 kB\n"); m.cache != 0 {
+		t.Errorf("cache = %d", m.cache)
+	}
+
+	const ds = "8 0 sda 9 0 10 0 9 0 20 0 0 0 0\n8 1 sda1 9 0 10 0 9 0 20 0 0 0 0\n253 0 dm-0 9 0 10 0 9 0 20 0 0 0 0\n"
+	if r, w := parseDiskstats(ds, func(n string) bool { return n == "sda" }); r != 5120 || w != 10240 {
+		t.Errorf("disco: %d lidos, %d gravados", r, w)
+	}
+
+	var h history
+	for i := range histLen + 10 {
+		h.add(time.UnixMilli(int64(i)), &sysInfo{})
+	}
+	if len(h.Time) != histLen || len(h.Write) != histLen || h.Time[histLen-1] != histLen+9 {
+		t.Errorf("histórico com %d amostras", len(h.Time))
 	}
 }

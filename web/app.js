@@ -1,5 +1,11 @@
+import { terminalView, closeTerminal } from './terminal.js';
+import { dashboard } from './dashboard.js';
+import { filesPage } from './files.js';
+
 // Toda a tela é montada com nós do DOM (nunca innerHTML), porque nomes de
 // containers, discos e logs podem conter qualquer texto.
+export { h, icon, btn, iconBtn, size, meter, gib, pct, uptime, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh, getToken };
+
 const ICONS = {
   grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   store: 'M4 9l1.5-5h13L20 9M4 9h16M5 9v11h14V9M10 20v-6h4v6',
@@ -18,9 +24,17 @@ const ICONS = {
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   flow: 'M4 9h5v6H4zM15 4h5v5h-5zM15 15h5v5h-5zM9 12h3M15 6.500h-3v11h3',
   git: 'M7 8v8M17 11c0 3-5 2-9 4M7 4a2 2 0 100 4 2 2 0 000-4zM7 16a2 2 0 100 4 2 2 0 000-4zM17 7a2 2 0 100 4 2 2 0 000-4z',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01', music: 'M9 18V6l10-2v12M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 16a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z',
+  archive: 'M4 4h16v5H4zM5 9v11h14V9M10 13h4', upload: 'M12 16V5M7 9l5-5 5 5M5 20h14', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', cut: 'M6 9l12 9M6 15L18 6M6 4a2.500 2.500 0 100 5 2.500 2.500 0 000-5zM6 15a2.500 2.500 0 100 5 2.500 2.500 0 000-5z',
+  pencil: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', info: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01', rows: 'M4 6h16M4 12h16M4 18h16', up: 'M12 19V5M6 11l6-6 6 6',
+  term: 'M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h3',
+  chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', ram: 'M3 7h18v9H3zM7 10v3M12 10v3M17 10v3M6 16v3M10 16v3M14 16v3M18 16v3',
+  book: 'M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', tv: 'M4 7h16v12H4zM8 3l4 4 4-4',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3', code: 'M8 7l-5 5 5 5M16 7l5 5-5 5', chat: 'M4 5h16v11H10l-5 4v-4H4z',
   play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', restart: 'M20 12a8 8 0 11-2.500-5.800M20 3v5h-5',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', logs: 'M5 6h14M5 10h14M5 14h9M5 18h9', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14',
 };
+
 const app = document.getElementById('app');
 
 function h(tag, props = {}, ...kids) {
@@ -69,14 +83,18 @@ function toast(msg) {
 
 // ---- API ----
 let token = localStorage.getItem('painel-token');
-function setToken(t) { token = t; if (t) localStorage.setItem('painel-token', t); else localStorage.removeItem('painel-token'); }
+function getToken() { return token; }
+let me = {}; // conta Linux da sessão: user, home, admin (sudo) e docker
+const headers = () => ({ ...(token && { Authorization: 'Bearer ' + token }), 'Content-Type': 'application/json' });
+function expired() { setToken(null); start(); }
+function setToken(t) { token = t; if (!t) closeTerminal(); if (t) localStorage.setItem('painel-token', t); else localStorage.removeItem('painel-token'); }
 async function api(method, path, body) {
   let r;
   try {
-    r = await fetch('/api/' + path, { method, headers: { ...(token && { Authorization: 'Bearer ' + token }), 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    r = await fetch('/api/' + path, { method, headers: headers(), body: body && JSON.stringify(body) });
   } catch { throw new Error('sem conexão com o painel'); }
   const v = await r.json().catch(() => ({}));
-  if (r.status === 401) { setToken(null); start(); throw new Error(v.error); }
+  if (r.status === 401) { expired(); throw new Error(v.error); }
   if (!r.ok) throw new Error(v.error || 'erro ' + r.status);
   return v;
 }
@@ -144,24 +162,28 @@ function follow({ job }, okText, after) {
 }
 
 // ---- telas ----
-let route = 'inicio', timer, seq = 0, info = {}, catalog;
+let route = 'inicio', timer, seq = 0, info = {};
 const PAGES = {
   inicio: ['Início', 'grid', home, 5], loja: ['Loja', 'store', store, 0], docker: ['Docker', 'box', dockerPage, 6],
-  discos: ['Discos', 'disk', disks, 10], ajustes: ['Ajustes', 'gear', settings, 0],
+  arquivos: ['Arquivos', 'folder', filesPage, 0],
+  discos: ['Discos', 'disk', disks, 10], terminal: ['Terminal', 'term', terminal, 0], ajustes: ['Ajustes', 'gear', settings, 0],
 };
+// Loja e Docker só aparecem para quem tem acesso ao Docker no servidor.
+const allowed = (k) => !!PAGES[k] && (me.docker || !['loja', 'docker'].includes(k));
 const view = h('main', { tabindex: '-1' });
 
 function shell() {
   const nav = h('nav', { 'aria-label': 'Principal' }, h('div', { class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Painel Linux'),
-    Object.entries(PAGES).map(([k, p]) => h('button', { type: 'button', class: k === 'ajustes' ? 'end' : '', 'data-k': k, onclick: () => { location.hash = k; } }, icon(p[1]), p[0])));
+    Object.entries(PAGES).filter(([k]) => allowed(k)).map(([k, p]) => h('button', { type: 'button', class: k === 'ajustes' ? 'end' : '', 'data-k': k, onclick: () => { location.hash = k; } }, icon(p[1]), p[0])));
   app.replaceChildren(h('div', { class: 'shell' }, nav, view));
 }
 function go() {
-  const k = location.hash.slice(1); route = PAGES[k] ? k : 'inicio';
+  const k = location.hash.slice(1).split('/')[0]; route = allowed(k) ? k : 'inicio';
   document.querySelectorAll('nav button').forEach((b) => (b.dataset.k === route ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   document.title = PAGES[route][0] + ' · Painel Linux';
   view.replaceChildren(h('p', { class: 'muted' }, 'Carregando…')); refresh(); scrollTo(0, 0);
 }
+const FOCUS = 'a,button,input,[tabindex]';
 async function refresh() {
   if (!token) return;
   clearTimeout(timer); const mine = ++seq, [, , draw, secs] = PAGES[route];
@@ -169,9 +191,11 @@ async function refresh() {
   try { nodes = await draw(); } catch (e) { nodes = [h('div', { class: 'note bad' }, e.message, ' ', btn('Tentar de novo', refresh))]; }
   if (mine !== seq || !token) return;
   // Mantém o foco do teclado quando a tela é redesenhada sozinha.
-  const f = document.activeElement, idx = view.contains(f) ? [...view.querySelectorAll('a,button,input')].indexOf(f) : -1;
-  view.replaceChildren(...nodes.flat(9).filter(Boolean));
-  if (idx >= 0) view.querySelectorAll('a,button,input')[idx]?.focus({ preventScroll: true });
+  const f = document.activeElement, idx = view.contains(f) ? [...view.querySelectorAll(FOCUS)].indexOf(f) : -1;
+  const next = nodes.flat(9).filter(Boolean);
+  // O dashboard é sempre o mesmo nó: tirá-lo da tela fecharia o gráfico que a pessoa está lendo.
+  if (view.firstChild === next[0]) { while (view.childNodes.length > 1) view.lastChild.remove(); view.append(...next.slice(1)); } else view.replaceChildren(...next);
+  if (idx >= 0) view.querySelectorAll(FOCUS)[idx]?.focus({ preventScroll: true });
   if (secs) timer = setTimeout(function tick() { if (document.hidden) timer = setTimeout(tick, 2000); else refresh(); }, secs * 1000);
 }
 const head = (title, sub, ...right) => h('div', { class: 'head row between' }, h('div', {}, h('h1', {}, title), sub && h('p', { class: 'muted' }, sub)), h('div', { class: 'row' }, right));
@@ -182,7 +206,7 @@ function tile(name, meta = {}, small) {
   const color = /^#[0-9a-f]{6}$/i.test(meta.color) ? meta.color : HUES[n % HUES.length];
   return h('div', { class: 'tile' + (small ? ' s' : ''), style: { background: color }, 'aria-hidden': 'true' }, ICONS[meta.icon] ? icon(meta.icon) : (meta.title || name)[0].toUpperCase());
 }
-const appURL = (port) => `http://${location.hostname}:${port}`;
+const appURL = (port, path = '') => `http://${location.hostname}:${port}${path}`;
 
 function appState(a, cs) {
   const mine = cs.filter((c) => c.project === a.name), on = mine.filter((c) => c.state === 'running').length;
@@ -193,30 +217,20 @@ function appState(a, cs) {
 }
 
 async function home() {
-  const [sys, cs, apps, ds] = await Promise.all([get('system'), get('docker/containers').catch((e) => e), get('apps'), get('storage').catch(() => [])]);
+  const [sys, cs, apps, ds] = await Promise.all([get('system'), me.docker ? get('docker/containers').catch((e) => e) : [], me.docker ? get('apps') : [], get('storage').catch(() => [])]);
   const list = Array.isArray(cs) ? cs : [], names = new Set(apps.map((a) => a.name)), others = list.filter((c) => !names.has(c.project) && c.ports.some((p) => p.type === 'tcp'));
-  const now = new Date(), cpu = sys.cpuHist.length > 1 ? sys.cpuHist : [0, 0];
-  const pts = cpu.map((v, i) => `${((i / (cpu.length - 1)) * 100).toFixed(1)} ${(42 - v * 0.4).toFixed(1)}`).join('L');
-  const vols = ds.flatMap((d) => d.parts.filter((p) => p.total && p.size > 2e9).map((p) => ({ ...p, d })));
   const card = (name, meta, st, port, more) => h('div', { class: 'card app' + (st[2] ? '' : ' off') }, tile(name, meta),
-    port && st[2] ? h('a', { class: 'open cut', href: appURL(port), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
+    port && st[2] ? h('a', { class: 'open cut', href: appURL(port, meta.path), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
     h('span', { class: 'state ' + st[0] }, st[1]), h('div', { class: 'more' }, more));
-  return [h('div', { class: 'home' },
-    h('div', { class: 'stack' },
-      h('div', {}, h('div', { class: 'clock num' }, now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })), h('p', { class: 'muted' }, now.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      h('section', { class: 'card stack' }, h('div', {}, h('h2', { class: 'cut' }, sys.hostname || 'Servidor'), h('p', { class: 'muted small' }, `${sys.os}, ligado há ${uptime(sys.uptime)}`)),
-        h('div', {}, h('div', { class: 'row between' }, 'Processador', h('b', { class: 'num' }, Math.round(sys.cpu) + '%')), svg('spark', '0 0 100 44', `M0 44L${pts}L100 44Z`, { preserveAspectRatio: 'none' }), sys.temp > 0 && h('p', { class: 'small muted' }, `Temperatura ${Math.round(sys.temp)} °C`)),
-        h('div', { class: 'stack', style: { gap: '6px' } }, h('div', { class: 'row between' }, 'Memória', h('span', { class: 'num small' }, `${gib(sys.memUsed)} de ${gib(sys.memTotal)}`)), meter(pct(sys.memUsed, sys.memTotal), 'Memória usada')),
-        h('div', { class: 'row between small' }, 'Rede', h('span', { class: 'num muted' }, `↓ ${size(sys.rxRate)}/s   ↑ ${size(sys.txRate)}/s`))),
-      vols.length > 0 && h('section', { class: 'card stack' }, h('h2', {}, 'Armazenamento'), vols.map((p) => h('div', { class: 'stack', style: { gap: '6px' } },
-        h('div', { class: 'row between' }, h('span', { class: 'cut' }, p.mounts.includes('/') ? 'Sistema' : p.label || p.mounts[0]), h('span', { class: 'num small muted' }, size(p.free) + ' livres')), meter(pct(p.used, p.used + p.free), 'Espaço usado'))))),
-    h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h1', {}, 'Aplicativos'), btn([icon('plus'), 'Adicionar'], () => { location.hash = 'loja'; })),
+  return [dashboard(sys, ds),
+    h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Aplicativos'), me.docker && btn([icon('plus'), 'Adicionar'], () => { location.hash = 'loja'; })),
       !Array.isArray(cs) && h('p', { class: 'note bad' }, cs.message),
-      apps.length + others.length === 0
+      !me.docker ? h('div', { class: 'card empty' }, h('h2', {}, 'Sem acesso ao Docker'), h('p', { class: 'muted' }, `O usuário ${me.user} não está no grupo docker nem tem sudo neste servidor.`))
+        : apps.length + others.length === 0
         ? h('div', { class: 'card empty' }, h('h2', {}, 'Nenhum aplicativo ainda'), h('p', { class: 'muted' }, 'Instale o primeiro pela loja ou cole um docker-compose seu.'), btn('Abrir a loja', () => { location.hash = 'loja'; }, 'main'))
         : h('div', { class: 'apps' },
           apps.map((a) => card(a.name, a.meta, appState(a, list), a.meta.port, iconBtn('more', 'Opções de ' + (a.meta.title || a.name), () => manage(a.name)))),
-          others.map((c) => card(c.name, {}, c.state === 'running' ? ['on', 'Ligado', 1] : ['', 'Parado', 0], c.ports.find((p) => p.type === 'tcp').public, iconBtn('more', 'Opções de ' + c.name, () => { location.hash = 'docker'; }))))))];
+          others.map((c) => card(c.name, {}, c.state === 'running' ? ['on', 'Ligado', 1] : ['', 'Parado', 0], c.ports.find((p) => p.type === 'tcp').public, iconBtn('more', 'Opções de ' + c.name, () => { location.hash = 'docker'; })))))];
 }
 
 async function manage(name) {
@@ -227,7 +241,7 @@ async function manage(name) {
   const title = a.meta.title || name;
   const d = modal({
     title, cancel: 'Fechar', body: h('div', { class: 'stack' }, a.meta.note && h('p', { class: 'note' }, a.meta.note),
-      h('div', { class: 'row' }, on && a.meta.port > 0 && h('a', { class: 'btn main', href: appURL(a.meta.port), target: '_blank', rel: 'noopener' }, 'Abrir'),
+      h('div', { class: 'row' }, on && a.meta.port > 0 && h('a', { class: 'btn main', href: appURL(a.meta.port, a.meta.path), target: '_blank', rel: 'noopener' }, 'Abrir'),
         on ? [run('Parar', 'stop', 'Aplicativo parado.'), run('Reiniciar', 'restart', 'Aplicativo reiniciado.')] : run('Ligar', 'start', 'Aplicativo ligado.'), run('Atualizar', 'update', 'Aplicativo atualizado.')),
       h('div', {}, mine.map((c) => h('div', { class: 'item' }, h('div', {}, h('b', {}, c.name), h('div', { class: 'facts' }, h('span', { class: 'state ' + (c.state === 'running' ? 'on' : '') }, c.status))), btn('Ver logs', () => logs(c))))),
       a.meta.data && h('p', { class: 'small muted' }, 'Dados em ', h('code', {}, a.meta.data)),
@@ -247,43 +261,55 @@ async function logs(c) {
 }
 
 // ---- loja ----
-let query = '';
+let query = '', category = '';
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 async function store() {
-  const apps = await get('apps'); catalog ??= await get('catalog'); info = await get('system');
-  const box = h('div', { class: 'store' });
+  const [apps, cat, sys] = await Promise.all([get('apps'), get('catalog'), get('system')]); info = sys;
+  const cats = [...new Set(cat.apps.map((c) => c.category))].sort((a, b) => a.localeCompare(b));
+  if (!cats.includes(category)) category = '';
+  const box = h('div', { class: 'store' }), chips = h('div', { class: 'row', role: 'group', 'aria-label': 'Categorias', style: { gap: '6px' } });
   const draw = () => {
-    const q = query.toLowerCase(), found = catalog.filter((c) => (c.title + c.category + c.desc).toLowerCase().includes(q));
+    [...chips.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === category)));
+    const q = plain(query), found = cat.apps.filter((c) => (!category || c.category === category) && plain(`${c.title} ${c.category} ${c.desc}`).includes(q));
     box.replaceChildren(...(found.length ? found.map((c) => {
       const has = apps.some((a) => a.name === c.id), fits = c.arch.includes(info.arch);
       return h('div', { class: 'card offer' }, tile(c.id, c, true), h('div', {}, h('h3', {}, c.title), h('p', { class: 'small muted' }, c.category)), h('p', { style: { gridColumn: '1 / -1' } }, c.desc),
         h('div', { style: { gridColumn: '1 / -1' } }, btn(has ? 'Instalado' : fits ? 'Instalar' : 'Sem versão para este processador', () => installCatalog(c), '', { disabled: has || !fits })));
     }) : [h('p', { class: 'muted' }, 'Nada encontrado. Você pode usar um docker-compose próprio.')]));
   };
+  chips.append(...['', ...cats].map((c) => btn(c || 'Todos', () => { category = c; draw(); }, 'chip', { 'data-c': c })));
   draw();
-  return [head('Loja', 'Escolha um aplicativo ou use o seu docker-compose.', btn([icon('plus'), 'Usar meu docker-compose'], installCustom)),
-    h('p', {}, h('input', { type: 'search', placeholder: 'Buscar aplicativo', 'aria-label': 'Buscar aplicativo', value: query, style: { maxWidth: '360px', marginBottom: '18px' }, oninput: (e) => { query = e.target.value; draw(); } })), box];
+  const when = cat.updated && new Date(cat.updated).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const origin = !cat.remote ? 'Lista que veio com o painel.' : cat.error ? `Não consegui falar com o GitHub. Mostrando a lista ${when ? 'de ' + when : 'que veio com o painel'}.` : when ? `Lista conferida no GitHub em ${when}.` : 'Buscando a lista no GitHub.';
+  return [head('Loja', `${cat.apps.length} aplicativos, ou use o seu docker-compose.`, btn([icon('plus'), 'Usar meu docker-compose'], installCustom)),
+    h('div', { class: 'stack', style: { marginBottom: '18px' } },
+      h('input', { type: 'search', placeholder: 'Buscar aplicativo', 'aria-label': 'Buscar aplicativo', value: query, style: { maxWidth: '360px' }, oninput: (e) => { query = e.target.value; draw(); } }), chips), box,
+    h('div', { class: 'row small muted', style: { marginTop: '18px' } }, h('span', {}, origin), cat.remote && btn('Atualizar lista', act(() => post('catalog/refresh'), 'Lista atualizada')))];
 }
 const slashPath = (v) => { v = v.trim().replace(/\/+$/, ''); if (!/^\/[^\s:"'\\$]+$/.test(v)) throw new Error('use uma pasta começando com /, sem espaços, aspas, dois-pontos ou $'); return v; };
 async function installCatalog(c) {
-  const fixed = !c.yaml.includes('{{PORT}}');
+  const fixed = !c.yaml.includes('{{PORT}}'), hasData = c.yaml.includes('{{DATA}}');
   let free = c.port, ds = [];
-  try { if (!fixed) free = (await get('ports/free?start=' + c.port)).port; ds = await get('storage'); } catch { /* usa o padrão */ }
+  try { if (!fixed && c.port) free = (await get('ports/free?start=' + c.port)).port; ds = await get('storage'); } catch { /* usa o padrão */ }
   const mounts = ds.flatMap((d) => d.parts).flatMap((p) => p.mounts).filter((m) => /^\/(mnt|media)\//.test(m));
   const port = field('Porta de acesso', { type: 'number', min: 1, max: 65535, value: free, required: true, disabled: fixed }, free !== c.port ? `A porta padrão ${c.port} está ocupada, sugerimos ${free}.` : null);
   const data = field('Pasta dos dados', { value: '/srv/painel/' + c.id, required: true }, 'Configurações e banco de dados do aplicativo.');
   const media = c.media && field('Pasta dos seus arquivos', { value: mounts[0] || '/srv/painel/arquivos', required: true, list: 'pastas' }, mounts.length ? 'Discos montados: ' + mounts.join(', ') : 'Pode ser a pasta de um disco montado, como /mnt/filmes.');
+  const extra = (c.fields || []).map((f) => ({ key: f.key, ...field(f.label + (f.optional ? ' (opcional)' : ''), { ...(f.options ? { tag: 'select', options: f.options } : { type: f.type === 'password' ? 'password' : 'text', spellcheck: 'false', autocomplete: f.type === 'password' ? 'new-password' : 'off' }), value: f.value || f.options?.[0][0] || '', required: !f.optional }, f.hint) }));
+  // Os campos entram no yaml entre aspas duplas, e o Compose trata $ como variável.
+  const quoted = (v) => JSON.stringify(v.trim()).slice(1, -1).replaceAll('$', '$$$$');
   const secret = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
-  const build = () => { const v = { PORT: port.input.value, DATA: slashPath(data.input.value), MEDIA: media ? slashPath(media.input.value) : '', SECRET: secret, TZ: tz }; return c.yaml.replace(/{{(\w+)}}/g, (_, k) => v[k]); };
+  const build = () => { const v = { PORT: port.input.value, DATA: hasData ? slashPath(data.input.value) : '', MEDIA: media ? slashPath(media.input.value) : '', SECRET: secret, TZ: tz, ...Object.fromEntries(extra.map((f) => [f.key, quoted(f.input.value)])) }; return c.yaml.replace(/{{(\w+)}}/g, (_, k) => v[k]); };
   const yaml = h('textarea', { spellcheck: 'false', 'aria-label': 'docker-compose.yml' }); let touched = false; yaml.addEventListener('input', () => { touched = true; });
   const sync = () => { if (!touched) try { yaml.value = build(); } catch { /* campo incompleto */ } };
-  [port, data, media].filter(Boolean).forEach((f) => f.input.addEventListener('input', () => { touched = false; sync(); })); sync();
+  [port, data, media, ...extra].filter(Boolean).forEach((f) => f.input.addEventListener('input', () => { touched = false; sync(); })); sync();
   modal({
-    title: 'Instalar ' + c.title, action: 'Instalar', body: h('div', { class: 'stack' }, c.note && h('p', { class: 'note' }, c.note), port.el, data.el, media?.el, h('details', {}, h('summary', {}, 'Avançado: ver e editar o docker-compose'), yaml)),
+    title: 'Instalar ' + c.title, action: 'Instalar', body: h('div', { class: 'stack' }, c.note && h('p', { class: 'note' }, c.note), extra.map((f) => f.el), c.port > 0 && port.el, hasData && data.el, media?.el, h('details', {}, h('summary', {}, 'Avançado: ver e editar o docker-compose'), yaml)),
     onsubmit: async () => {
       if (!touched) yaml.value = build();
-      const meta = { title: c.title, icon: c.icon, color: c.color, note: c.note, port: +port.input.value, data: c.yaml.includes('{{DATA}}') ? slashPath(data.input.value) : '' };
-      follow(await post('apps', { name: c.id, yaml: yaml.value, meta }), c.title + ' instalado. Alguns aplicativos levam um minuto para abrir.');
+      const meta = { title: c.title, icon: c.icon, color: c.color, note: c.note, port: c.port && +port.input.value, path: c.path, data: hasData ? slashPath(data.input.value) : '' };
+      follow(await post('apps', { name: c.id, yaml: yaml.value, meta }), c.title + ' instalado. ' + (c.port ? 'Alguns aplicativos levam um minuto para abrir.' : 'Ele não tem tela: confira os logs para ver se está funcionando.'));
     },
   });
 }
@@ -336,21 +362,21 @@ async function volumes() {
 async function disks() {
   const ds = await get('storage');
   const group = (title, list, empty) => h('section', { class: 'stack', style: { marginBottom: '28px' } }, h('h2', {}, title), list.length ? list.map(diskCard) : h('p', { class: 'muted' }, empty));
-  return [head('Discos', 'Monte, formate e acompanhe os discos do servidor.', btn('Procurar discos', refresh)), group('Internos', ds.filter((d) => !d.external), 'Nenhum disco interno encontrado.'), group('Externos', ds.filter((d) => d.external), 'Nenhum disco externo. Conecte um disco USB e ele aparece aqui em alguns segundos.')];
+  return [head('Discos', me.admin ? 'Monte, formate e acompanhe os discos do servidor.' : `Só para consulta: ${me.user} não tem sudo neste servidor.`, btn('Procurar discos', refresh)), group('Internos', ds.filter((d) => !d.external), 'Nenhum disco interno encontrado.'), group('Externos', ds.filter((d) => d.external), 'Nenhum disco externo. Conecte um disco USB e ele aparece aqui em alguns segundos.')];
 }
 function diskCard(d) {
   const kind = d.tran === 'nvme' ? 'SSD NVMe' : d.tran === 'usb' ? 'USB' : d.ssd ? 'SSD' : 'HD';
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', { class: 'row', style: { flexWrap: 'nowrap', minWidth: 0 } }, h('div', { class: 'tile s', style: { background: d.external ? '#b0772a' : '#3c6f86' } }, icon(d.external ? 'usb' : 'disk')),
     h('div', { style: { minWidth: 0 } }, h('h3', { class: 'wrap' }, d.model || 'Disco ' + d.name), h('div', { class: 'facts' }, h('span', { class: 'num' }, size(d.size)), h('span', {}, kind), h('span', {}, d.name), d.ro && h('span', {}, 'somente leitura')))),
-  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), btn('Saúde', () => smart(d)), d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name }), 'Pode desconectar o disco')), !d.locked && !d.ro && btn('Formatar', () => format(d), 'danger'))),
+  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), me.admin && btn('Saúde', () => smart(d)), me.admin && d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name }), 'Pode desconectar o disco')), me.admin && !d.locked && !d.ro && btn('Formatar', () => format(d), 'danger'))),
   d.locked && h('p', { class: 'small muted', style: { marginTop: '10px' } }, `Protegido contra formatação: ${d.locked}.`),
-  h('div', { style: { marginTop: '10px' } }, d.parts.length ? d.parts.map((p) => part(d, p)) : h('p', { class: 'muted' }, 'Sem partições. Formate para começar a usar.')));
+  h('div', { style: { marginTop: '10px' } }, d.parts.length ? d.parts.map((p) => part(d, p)) : h('p', { class: 'muted' }, 'Sem partições.' + (me.admin ? ' Formate para começar a usar.' : ''))));
 }
 function part(d, p) {
   const at = p.mounts.join(', ');
   return h('div', { class: 'item' }, h('div', { class: 'stack', style: { gap: '6px' } }, h('div', { class: 'row' }, h('b', { class: 'wrap' }, p.label || p.name), h('span', { class: 'facts' }, h('span', {}, p.fstype || 'sem formato'), h('span', { class: 'num' }, size(p.size)), at === '[SWAP]' ? h('span', {}, 'memória swap') : h('span', { class: 'wrap' }, at ? 'em ' + at : 'não montado'), p.auto && h('span', {}, 'monta ao ligar'))),
     p.total > 0 && [meter(pct(p.used, p.used + p.free), 'Espaço usado'), h('span', { class: 'small muted num' }, `${size(p.used)} usados, ${size(p.free)} livres`)]),
-  h('div', { class: 'row' }, p.canMount && btn('Montar', () => mount(d, p), 'main'),
+  me.admin && h('div', { class: 'row' }, p.canMount && btn('Montar', () => mount(d, p), 'main'),
     p.canUnmount && p.uuid && (!p.auto || p.managed) && btn(p.auto ? 'Não montar ao ligar' : 'Montar ao ligar', act(() => post('storage/automount', { part: p.name, uuid: p.uuid, on: !p.auto }), 'Configuração salva')),
     p.canUnmount && btn('Desmontar', act(() => post('storage/unmount', { part: p.name }), 'Volume desmontado'))));
 }
@@ -386,31 +412,37 @@ async function smart(d) {
 // ---- ajustes e acesso ----
 async function settings() {
   const [sys, st] = await Promise.all([get('system'), get('status')]);
-  const change = () => {
-    const a = field('Senha atual', { type: 'password', required: true, autocomplete: 'current-password' }), b = field('Senha nova', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }, 'Pelo menos 8 caracteres.');
-    modal({ title: 'Trocar senha', action: 'Trocar', body: h('div', { class: 'stack' }, a.el, b.el), onsubmit: async () => { setToken((await post('password', { current: a.input.value, password: b.input.value })).token); toast('Senha trocada. Os outros aparelhos foram desconectados.'); } });
-  };
+  const can = me.admin ? 'administrador: tudo no painel' : me.docker ? 'Docker e aplicativos; discos só para consulta' : 'consulta do sistema e dos discos';
   const line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
-  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
-    h('div', { class: 'row' }, btn('Trocar senha', change), btn('Sair', async () => { await post('logout').catch(() => {}); setToken(null); start(); }))),
+  const theme = field('Aparência', { tag: 'select', options: [['dark', 'Fundo escuro'], ['light', 'Fundo claro'], ['auto', 'Igual ao do aparelho']], value: painelTema.get(), onchange: (e) => painelTema.set(e.target.value) }, 'Vale só para este navegador.');
+  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card' }, theme.el), h('div', { class: 'card list' }, line('Usuário', me.user), line('Permissões', can)),
+    h('p', { class: 'small muted' }, 'A conta, a senha e as permissões são as do Linux. Para trocar a senha, use o comando ', h('code', {}, 'passwd'), ' no terminal.'),
+    h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
+    h('div', { class: 'row' }, btn('Sair', async () => { await post('logout').catch(() => {}); setToken(null); start(); }))),
   ];
+}
+async function terminal() {
+  return [head('Terminal', `Conectado ao servidor como ${me.user}.`), await terminalView({ h, btn, headers, expired })];
 }
 async function start() {
   clearTimeout(timer); document.querySelectorAll('dialog').forEach((d) => d.close());
-  if (token) { shell(); go(); return; }
-  let st;
-  try { st = await get('status'); } catch (e) { app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card empty' }, h('p', {}, e.message), btn('Tentar de novo', start)))); return; }
-  const first = !st.configured, err = h('p', { class: 'note bad', role: 'alert', hidden: true });
-  const code = field('Código de instalação', { required: true, placeholder: 'XXXX-XXXX-XXXX' }, h('span', {}, 'No servidor, execute ', h('code', {}, 'sudo painel-linux codigo')));
-  const user = field('Usuário', { required: true, autocomplete: 'username', maxlength: 64 }), pw = field('Senha', { type: 'password', required: true, minlength: first ? 8 : null, autocomplete: first ? 'new-password' : 'current-password' }, first ? 'Pelo menos 8 caracteres.' : null);
-  const b = h('button', { class: 'btn main' }, first ? 'Criar conta' : 'Entrar');
+  if (token) {
+    try { me = await get('me'); } catch (e) {
+      if (token) app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card empty' }, h('p', {}, e.message), btn('Tentar de novo', start))));
+      return;
+    }
+    shell(); go(); return;
+  }
+  const err = h('p', { class: 'note bad', role: 'alert', hidden: true });
+  const user = field('Usuário', { required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', maxlength: 64 }), pw = field('Senha', { type: 'password', required: true, autocomplete: 'current-password' });
+  const b = h('button', { class: 'btn main' }, 'Entrar');
   app.replaceChildren(h('div', { class: 'login' }, h('form', {
     class: 'card', onsubmit: async (e) => {
       e.preventDefault(); b.disabled = true; err.hidden = true;
-      try { setToken((await post(first ? 'setup' : 'login', { code: code.input.value, user: user.input.value, password: pw.input.value })).token); start(); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { b.disabled = false; }
+      try { setToken((await post('login', { user: user.input.value, password: pw.input.value })).token); start(); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { b.disabled = false; }
     },
-  }, h('img', { src: 'icon.svg', alt: '' }), h('div', {}, h('h1', {}, first ? 'Primeiro acesso' : 'Painel Linux'), h('p', { class: 'muted' }, first ? 'Crie a conta de administrador deste servidor.' : 'Entre para gerenciar o servidor.')), first && code.el, user.el, pw.el, err, b)));
-  (first ? code : user).input.focus();
+  }, h('img', { src: 'icon.svg', alt: '' }), h('div', {}, h('h1', {}, 'Painel Linux'), h('p', { class: 'muted' }, 'Entre com o seu usuário e senha do Linux neste servidor.')), user.el, pw.el, err, b)));
+  user.input.focus();
 }
 addEventListener('hashchange', () => token && go());
 start();

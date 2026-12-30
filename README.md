@@ -6,9 +6,11 @@ banco de dados, para processadores amd64, arm64 e armhf.
 
 ## O que faz
 
-- **Início:** aplicativos instalados, processador, memória, rede e espaço livre.
-- **Loja:** 12 aplicativos prontos (Jellyfin, Nextcloud, File Browser, Home Assistant e outros) ou o seu próprio `docker-compose.yml`.
+- **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
+- **Loja:** mais de 40 aplicativos prontos (Jellyfin, Immich, Nextcloud, Home Assistant, DDNS e outros) ou o seu próprio `docker-compose.yml`. A lista vem deste repositório e cresce sem atualizar o painel.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
+- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador.
+- **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
 ## Instalar
@@ -22,7 +24,7 @@ sudo ./install.sh
 ```
 
 O instalador mantém o Docker que já existir; se não houver, instala. No final
-ele mostra o endereço (porta 8088) e o código do primeiro acesso.
+ele mostra o endereço (porta 8088). Entre com o mesmo usuário e senha do Linux.
 
 Para atualizar, repita os passos com a versão nova. Para remover:
 `sudo apt remove painel-linux`. Aplicativos e dados continuam no servidor.
@@ -31,14 +33,31 @@ Para atualizar, repita os passos com a versão nova. Para remover:
 
 | Para | Comando |
 | --- | --- |
-| Ver o código do primeiro acesso | `sudo painel-linux codigo` |
-| Esqueci a senha | `sudo painel-linux redefinir-senha` |
+| Trocar ou redefinir uma senha | `sudo passwd USUARIO` |
+| Dar acesso só ao Docker | `sudo usermod -aG docker USUARIO` |
+| Tornar administrador | `sudo usermod -aG sudo USUARIO` |
 | Ver o registro do painel | `sudo journalctl -u painel-linux` |
 | Mudar a porta ou ativar HTTPS | editar `/etc/default/painel-linux` |
 
+## Usuários e permissões
+
+O painel não tem contas próprias: usa as contas locais do Linux, e cada uma pode
+nele o que já pode no servidor.
+
+| Conta no Linux | No painel |
+| --- | --- |
+| root, ou quem pode virar root pelo `sudo` | tudo |
+| quem acessa o Docker (grupo `docker`) | aplicativos e Docker; discos só para consulta |
+| as demais | uso do sistema e discos, só para consulta |
+
+Todas têm o terminal, com as permissões da própria conta. Uma mudança de grupo,
+de `sudo` ou de senha vale na hora, e trocar a senha desconecta as sessões abertas.
+Contas sem senha, bloqueadas, vencidas ou com shell `nologin` não entram.
+O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do painel.
+
 ## Segurança
 
-- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta 8088 na internet.** Sem certificado configurado, a senha trafega sem criptografia na rede.
+- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta 8088 na internet.** Sem certificado configurado, a senha do Linux e o que você digita no terminal trafegam sem criptografia na rede.
 - Discos do sistema, com swap, com os dados do Docker ou em LVM, RAID ou ZFS não podem ser formatados.
 - Formatar exige digitar o nome do disco. O painel recusa se o disco tiver mudado desde que a tela abriu ou se algum container o estiver usando.
 - Desinstalar um aplicativo não apaga os dados dele.
@@ -50,9 +69,35 @@ Para atualizar, repita os passos com a versão nova. Para remover:
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
 - `/mnt/NOME`: discos montados pelo painel.
 
+## A lista da loja
+
+O painel busca o [`catalog.json`](catalog.json) da branch `main` deste repositório
+de hora em hora, quando a loja é aberta, ou pelo botão **Atualizar lista**. Para
+incluir um aplicativo, basta acrescentá-lo ali: ele aparece em todos os painéis.
+Sem internet, a loja usa a última lista recebida ou a que veio com o painel.
+Quem já instalou um aplicativo não é afetado por mudanças na lista.
+
+Quem altera esse arquivo decide o que a loja oferece, e os aplicativos rodam com
+acesso ao Docker: revise cada mudança e proteja a conta do GitHub com verificação
+em duas etapas.
+
+| Campo | Para que serve |
+| --- | --- |
+| `id`, `title`, `category`, `desc`, `icon`, `color`, `note` | Como o aplicativo aparece. Os ícones estão em `web/app.js`. |
+| `port`, `path` | Porta padrão (0 se não tem tela) e, se precisar, o caminho da página. |
+| `yaml` | O docker-compose, com `{{PORT}}`, `{{DATA}}`, `{{MEDIA}}`, `{{TZ}}` e `{{SECRET}}` (senha aleatória). |
+| `media` | `true` se usa `{{MEDIA}}`, a pasta dos arquivos do usuário. |
+| `fields` | Perguntas extras, como um token. Cada `key` vira `"{{KEY}}"` no `yaml`, sempre entre aspas duplas. |
+| `arch` | Processadores com imagem disponível: `amd64`, `arm64`, `arm`. |
+| `format` | Só quando o aplicativo exige um painel mais novo (`catalogFormat` em `catalog.go`). |
+
+Para usar outra lista, defina `PAINEL_CATALOG_URL` em `/etc/default/painel-linux`.
+O valor `off` desliga a busca. Confira a lista com `go test ./...` antes de publicar.
+
 ## Desenvolver
 
-Precisa de Go 1.24 ou mais novo, sem outras dependências.
+Precisa de Go 1.24 ou mais novo, sem outras dependências. O terminal usa o
+[xterm.js](https://xtermjs.org) (licença MIT), incluído em `web/vendor/`.
 
 ```sh
 go test ./...
