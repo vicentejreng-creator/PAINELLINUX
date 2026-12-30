@@ -1,14 +1,10 @@
 package main
 
 import (
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -20,71 +16,72 @@ import (
 )
 
 const (
-	hashIter    = 600_000
 	sessionLife = 7 * 24 * time.Hour
 	maxFails    = 5
 	failWindow  = 5 * time.Minute
+	userCache   = 5 * time.Minute
 )
-
-type credentials struct {
-	User string `json:"user"`
-	Salt []byte `json:"salt"`
-	Hash []byte `json:"hash"`
-	Iter int    `json:"iter"`
-}
 
 type fails struct {
 	n     int
 	first time.Time
 }
 
+type session struct {
+	name   string
+	secret [32]byte
+	exp    time.Time
+}
+
+type cachedUser struct {
+	u     *linuxUser
+	stamp string
+	at    time.Time
+}
+
+// auth controla o acesso com as contas do próprio Linux. As sessões ficam só na
+// memória: reiniciar o painel desconecta todo mundo.
 type auth struct {
 	mu       sync.Mutex
-	hashMu   sync.Mutex // um cálculo de hash por vez, para o login não esgotar a CPU
-	dir      string
-	cred     *credentials
-	code     string
-	sessions map[[32]byte]time.Time
+	checkMu  sync.Mutex // uma senha por vez, para o login não esgotar a CPU
+	sessions map[[32]byte]session
 	fails    map[string]*fails
+
+	userMu sync.Mutex
+	users  map[string]cachedUser
+	// Trocados nos testes.
+	lookup   func(name string) (*linuxUser, error)
+	password func(name, pw string) (bool, error)
 }
 
-func newAuth(dir string) (*auth, error) {
-	a := &auth{dir: dir, sessions: map[[32]byte]time.Time{}, fails: map[string]*fails{}}
-	b, err := os.ReadFile(filepath.Join(dir, "auth.json"))
-	switch {
-	case err == nil:
-		a.cred = &credentials{}
-		if err := json.Unmarshal(b, a.cred); err != nil {
-			return nil, err
-		}
-		return a, nil
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
+func newAuth() *auth {
+	return &auth{sessions: map[[32]byte]session{}, fails: map[string]*fails{}, users: map[string]cachedUser{},
+		password: checkPassword,
+		lookup: func(name string) (*linuxUser, error) {
+			u, err := lookupLinuxUser(name)
+			if err == nil {
+				err = u.canLogin()
+			}
+			return u, err
+		}}
+}
+
+// account devolve a conta com os direitos atuais. Uma mudança de senha, grupo ou
+// sudo vale no próximo pedido, porque altera o accountStamp.
+func (a *auth) account(name string) (*linuxUser, error) {
+	a.userMu.Lock()
+	defer a.userMu.Unlock()
+	stamp := accountStamp()
+	if c, ok := a.users[name]; ok && c.stamp == stamp && time.Since(c.at) < userCache {
+		return c.u, nil
 	}
-	// Sem senha ainda: só quem lê o código no servidor pode criar a conta.
-	raw := strings.ToUpper(rand.Text())
-	a.code = raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
-	if err := os.WriteFile(filepath.Join(dir, "setup-code"), []byte(a.code), 0o600); err != nil {
-		return nil, err
-	}
-	log.Print("primeiro acesso: veja o código com 'sudo painel-linux codigo'")
-	return a, nil
-}
-
-func (a *auth) configured() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.cred != nil
-}
-
-func (a *auth) hash(pw string, salt []byte, iter int) []byte {
-	a.hashMu.Lock()
-	defer a.hashMu.Unlock()
-	h, err := pbkdf2.Key(sha256.New, pw, salt, iter, 32)
+	delete(a.users, name)
+	u, err := a.lookup(name)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
-	return h
+	a.users[name] = cachedUser{u, stamp, time.Now()}
+	return u, nil
 }
 
 func clientIP(r *http.Request) string {
@@ -118,122 +115,52 @@ func (a *auth) attempt(ip string) error {
 	return nil
 }
 
+// success desconta só esta tentativa. Zerar a conta deixaria alguém com uma
+// senha válida testar as dos outros usuários sem limite.
 func (a *auth) success(ip string) {
 	a.mu.Lock()
-	delete(a.fails, ip)
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	if f := a.fails[ip]; f != nil && f.n > 0 {
+		f.n--
+	}
 }
 
-func (a *auth) newSession() string {
+func (a *auth) newSession(u *linuxUser) string {
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := base64.RawURLEncoding.EncodeToString(b)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
-	for k, exp := range a.sessions {
-		if now.After(exp) {
+	for k, s := range a.sessions {
+		if now.After(s.exp) {
 			delete(a.sessions, k)
 		}
 	}
-	a.sessions[sha256.Sum256([]byte(tok))] = now.Add(sessionLife)
+	a.sessions[sha256.Sum256([]byte(tok))] = session{u.Name, u.secret, now.Add(sessionLife)}
 	return tok
 }
 
-func bearer(r *http.Request) string {
-	t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok {
-		return ""
-	}
-	return t
+func sessionKey(r *http.Request) [32]byte {
+	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return sha256.Sum256([]byte(t))
 }
 
-func (a *auth) valid(r *http.Request) bool {
-	t := bearer(r)
-	if t == "" {
-		return false
-	}
+// user devolve a conta Linux dona da sessão, ou nil se a sessão não vale mais.
+func (a *auth) user(r *http.Request) *linuxUser { return a.sessionUser(sessionKey(r)) }
+
+func (a *auth) sessionUser(key [32]byte) *linuxUser {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	exp, ok := a.sessions[sha256.Sum256([]byte(t))]
-	return ok && time.Now().Before(exp)
-}
-
-func checkNew(user, pw string) error {
-	if user == "" || len(user) > 64 {
-		return bad("informe um nome de usuário")
-	}
-	if len([]rune(pw)) < 8 {
-		return bad("a senha precisa ter pelo menos 8 caracteres")
-	}
-	if len(pw) > 256 {
-		return bad("senha longa demais")
-	}
-	return nil
-}
-
-func (a *auth) save(user, pw string, firstTime bool) error {
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	c := &credentials{User: user, Salt: salt, Iter: hashIter}
-	c.Hash = a.hash(pw, salt, hashIter)
-	b, _ := json.Marshal(c)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if firstTime && a.cred != nil {
-		return &httpError{409, "o painel já foi configurado"}
-	}
-	if err := writeAtomic(filepath.Join(a.dir, "auth.json"), b, 0o600); err != nil {
-		return err
-	}
-	a.cred = c
-	a.code = ""
-	a.sessions = map[[32]byte]time.Time{}
-	os.Remove(filepath.Join(a.dir, "setup-code"))
-	return nil
-}
-
-func (a *auth) setup(r *http.Request) (any, error) {
-	var in struct{ Code, User, Password string }
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	if a.configured() {
-		return nil, &httpError{409, "o painel já foi configurado"}
-	}
-	in.User = strings.TrimSpace(in.User)
-	if err := checkNew(in.User, in.Password); err != nil {
-		return nil, err
-	}
-	if err := a.attempt(clientIP(r)); err != nil {
-		return nil, err
-	}
-	norm := func(s string) string {
-		return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(s))
-	}
-	a.mu.Lock()
-	want := norm(a.code)
+	s, ok := a.sessions[key]
 	a.mu.Unlock()
-	if want == "" || subtle.ConstantTimeCompare([]byte(norm(in.Code)), []byte(want)) != 1 {
-		return nil, &httpError{403, "código de instalação incorreto"}
+	if !ok || time.Now().After(s.exp) {
+		return nil
 	}
-	if err := a.save(in.User, in.Password, true); err != nil {
-		return nil, err
+	u, err := a.account(s.name)
+	if err != nil || u.secret != s.secret {
+		return nil
 	}
-	a.success(clientIP(r))
-	return map[string]string{"token": a.newSession()}, nil
-}
-
-func (a *auth) check(user, pw string) bool {
-	a.mu.Lock()
-	c := a.cred
-	a.mu.Unlock()
-	if c == nil || len(pw) > 256 {
-		return false
-	}
-	okPw := subtle.ConstantTimeCompare(a.hash(pw, c.Salt, c.Iter), c.Hash) == 1
-	okUser := subtle.ConstantTimeCompare([]byte(user), []byte(c.User)) == 1
-	return okPw && okUser
+	return u
 }
 
 func (a *auth) login(r *http.Request) (any, error) {
@@ -244,42 +171,38 @@ func (a *auth) login(r *http.Request) (any, error) {
 	if err := a.attempt(clientIP(r)); err != nil {
 		return nil, err
 	}
-	if !a.check(strings.TrimSpace(in.User), in.Password) {
+	name := strings.TrimSpace(in.User)
+	ok := false
+	if reUser.MatchString(name) {
+		var err error
+		a.checkMu.Lock()
+		ok, err = a.password(name, in.Password)
+		a.checkMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !ok {
+		log.Printf("login recusado para %q de %s", name, clientIP(r))
 		return nil, &httpError{403, "usuário ou senha incorretos"}
 	}
+	u, err := a.account(name)
+	if errors.Is(err, errNoUser) {
+		return nil, &httpError{403, "usuário ou senha incorretos"}
+	}
+	if err != nil {
+		return nil, err
+	}
 	a.success(clientIP(r))
-	return map[string]string{"token": a.newSession()}, nil
+	log.Printf("login de %s de %s", name, clientIP(r))
+	return map[string]string{"token": a.newSession(u)}, nil
 }
 
 func (a *auth) logout(r *http.Request) (any, error) {
 	a.mu.Lock()
-	delete(a.sessions, sha256.Sum256([]byte(bearer(r))))
+	delete(a.sessions, sessionKey(r))
 	a.mu.Unlock()
 	return nil, nil
-}
-
-func (a *auth) changePassword(r *http.Request) (any, error) {
-	var in struct{ Current, Password string }
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	a.mu.Lock()
-	user := a.cred.User
-	a.mu.Unlock()
-	if err := checkNew(user, in.Password); err != nil {
-		return nil, err
-	}
-	if err := a.attempt(clientIP(r)); err != nil {
-		return nil, err
-	}
-	if !a.check(user, in.Current) {
-		return nil, &httpError{403, "senha atual incorreta"}
-	}
-	a.success(clientIP(r))
-	if err := a.save(user, in.Password, false); err != nil {
-		return nil, err
-	}
-	return map[string]string{"token": a.newSession()}, nil
 }
 
 // writeAtomic grava em arquivo temporário e renomeia, para nunca deixar um

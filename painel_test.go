@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -85,49 +87,133 @@ func TestMkfsRejectsBadLabel(t *testing.T) {
 	}
 }
 
-func TestAuth(t *testing.T) {
-	a, err := newAuth(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+func testServer(t *testing.T) *server {
+	t.Helper()
+	users := map[string]*linuxUser{
+		"chefe": {Name: "chefe", UID: 1000, Admin: true},
+		"dock":  {Name: "dock", UID: 1001, Groups: []uint32{1001, 4242}},
+		"comum": {Name: "comum", UID: 1002, Groups: []uint32{1002}},
 	}
-	do := func(h handler, body string) (string, error) {
-		v, err := h(httptest.NewRequest("POST", "/", strings.NewReader(body)))
-		if err != nil {
-			return "", err
+	a := newAuth()
+	a.password = func(name, pw string) (bool, error) { return pw == "certa", nil }
+	a.lookup = func(name string) (*linuxUser, error) {
+		if u := users[name]; u != nil {
+			return u, nil
 		}
-		return v.(map[string]string)["token"], nil
+		return nil, errNoUser
 	}
-	if _, err := do(a.setup, `{"code":"errado","user":"a","password":"12345678"}`); err == nil {
-		t.Fatal("aceitou código errado")
-	}
-	tok, err := do(a.setup, `{"code":"`+strings.ToLower(a.code)+`","user":"admin","password":"12345678"}`)
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	d := newDocker(sock)
+	return &server{auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{},
+		apps: &apps{dir: t.TempDir(), docker: d}, storage: &storage{docker: d, fstab: "/dev/null"}}
+}
+
+func login(a *auth, name, pw string) (string, error) {
+	v, err := a.login(httptest.NewRequest("POST", "/", strings.NewReader(`{"user":"`+name+`","password":"`+pw+`"}`)))
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
+	return v.(map[string]string)["token"], nil
+}
+
+func withToken(tok string) *http.Request {
 	r := httptest.NewRequest("GET", "/", nil)
-	if a.valid(r) {
+	r.Header.Set("Authorization", "Bearer "+tok)
+	return r
+}
+
+func TestAuth(t *testing.T) {
+	a := testServer(t).auth
+	if a.user(httptest.NewRequest("GET", "/", nil)) != nil {
 		t.Error("aceitou pedido sem token")
 	}
-	r.Header.Set("Authorization", "Bearer "+tok)
-	if !a.valid(r) {
-		t.Error("recusou token válido")
-	}
-	if _, err := do(a.setup, `{"code":"","user":"x","password":"12345678"}`); err == nil {
-		t.Error("permitiu configurar duas vezes")
-	}
-	// Reabrir do disco e entrar.
-	b, err := newAuth(a.dir)
+	tok, err := login(a, "comum", "certa")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err != nil {
-		t.Error(err)
+	if u := a.user(withToken(tok)); u == nil || u.Name != "comum" {
+		t.Fatalf("usuário da sessão: %+v", u)
 	}
-	for range maxFails {
-		do(b.login, `{"user":"admin","password":"errada"}`)
+	for _, n := range []string{"ninguem", "-comum", "a:b", "../x"} {
+		if _, err := login(a, n, "certa"); err == nil {
+			t.Errorf("entrou como %q", n)
+		}
 	}
-	if _, err := do(b.login, `{"user":"admin","password":"12345678"}`); err == nil || err.(*httpError).code != 429 {
+	// Trocar a senha no Linux derruba as sessões antigas.
+	a.users = map[string]cachedUser{}
+	a.lookup = func(string) (*linuxUser, error) {
+		return &linuxUser{Name: "comum", secret: [32]byte{1}}, nil
+	}
+	if a.user(withToken(tok)) != nil {
+		t.Error("sessão continuou valendo depois da troca de senha")
+	}
+}
+
+// Quem tem uma conta não pode usá-la para testar a senha dos outros sem limite.
+func TestLoginLimit(t *testing.T) {
+	a := testServer(t).auth
+	for i := range maxFails {
+		if _, err := login(a, "chefe", "errada"); err.(*httpError).code != 403 {
+			t.Fatalf("tentativa %d: %v", i, err)
+		}
+		if i < maxFails-1 {
+			if _, err := login(a, "comum", "certa"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := login(a, "chefe", "certa"); err == nil || err.(*httpError).code != 429 {
 		t.Errorf("limite de tentativas não funcionou: %v", err)
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	s := testServer(t)
+	if err := os.WriteFile(s.docker.socket, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(s.docker.socket, -1, 4242); err != nil {
+		t.Skip("precisa de root para mudar o grupo do socket")
+	}
+	_ = os.Chmod(s.docker.socket, 0o660)
+	h := s.routes()
+	for _, c := range []struct {
+		path               string
+		chefe, dock, comum bool
+	}{
+		{"GET /api/me", true, true, true},
+		{"GET /api/system", true, true, true},
+		{"GET /api/docker/containers", true, true, false},
+		{"GET /api/apps", true, true, false},
+		{"POST /api/apps", true, true, false},
+		{"POST /api/storage/mount", true, false, false},
+		{"POST /api/storage/format", true, false, false},
+		{"GET /api/storage/sda/smart", true, false, false},
+	} {
+		for name, want := range map[string]bool{"chefe": c.chefe, "dock": c.dock, "comum": c.comum} {
+			tok, err := login(s.auth, name, "certa")
+			if err != nil {
+				t.Fatal(err)
+			}
+			method, path, _ := strings.Cut(c.path, " ")
+			r := httptest.NewRequest(method, path, strings.NewReader("x"))
+			r.Header.Set("Authorization", "Bearer "+tok)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if (w.Code != 403) != want {
+				t.Errorf("%s como %s: %d", c.path, name, w.Code)
+			}
+		}
+	}
+}
+
+func TestParsePasswd(t *testing.T) {
+	u, err := parsePasswd("ana:x:1000:1001:Ana,,,:/home/ana:/bin/bash", "ana")
+	if err != nil || u.UID != 1000 || u.GID != 1001 || u.Home != "/home/ana" || u.Shell != "/bin/bash" {
+		t.Errorf("%+v %v", u, err)
+	}
+	if _, err := parsePasswd("root:x:0:0:root:/root:/bin/bash", "0"); err == nil {
+		t.Error("aceitou uid no lugar do nome")
 	}
 }
 

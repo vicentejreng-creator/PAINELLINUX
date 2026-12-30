@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,12 +27,13 @@ var catalogJSON []byte
 var version = "dev"
 
 type server struct {
-	auth    *auth
-	docker  *docker
-	jobs    *jobs
-	apps    *apps
-	storage *storage
-	system  *system
+	auth      *auth
+	terminals *terminals
+	docker    *docker
+	jobs      *jobs
+	apps      *apps
+	storage   *storage
+	system    *system
 }
 
 func env(key, def string) string {
@@ -51,37 +54,22 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
-	case "codigo":
-		code, err := os.ReadFile(filepath.Join(dataDir, "setup-code"))
-		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Println("O painel já tem senha (ou ainda não iniciou). Para trocar: sudo painel-linux redefinir-senha")
-			return
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println(string(code))
-		return
-	case "redefinir-senha":
-		if err := os.Remove(filepath.Join(dataDir, "auth.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Fatal(err)
-		}
-		fmt.Println("Senha apagada. Agora execute:")
-		fmt.Println("  sudo systemctl restart painel-linux && sleep 2 && sudo painel-linux codigo")
+	case "codigo", "redefinir-senha":
+		fmt.Println("O painel agora usa os usuários do Linux: entre com o mesmo usuário e senha do servidor.")
+		fmt.Println("Para trocar uma senha: sudo passwd USUARIO")
 		return
 	default:
-		fmt.Fprintln(os.Stderr, "uso: painel-linux [version|codigo|redefinir-senha]")
+		fmt.Fprintln(os.Stderr, "uso: painel-linux [version]")
 		os.Exit(2)
 	}
 
 	if err := os.MkdirAll(filepath.Join(dataDir, "apps"), 0o700); err != nil {
 		log.Fatal(err)
 	}
-	a, err := newAuth(dataDir)
-	if err != nil {
-		log.Fatal(err)
+	if _, err := exec.LookPath("unix_chkpwd"); err != nil {
+		log.Fatal("falta o programa unix_chkpwd (pacote libpam-modules-bin), que confere as senhas do Linux")
 	}
-	s := &server{auth: a, docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
+	s := &server{auth: newAuth(), terminals: newTerminals(), docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
 	s.apps = &apps{dir: filepath.Join(dataDir, "apps"), jobs: s.jobs, docker: s.docker, busy: map[string]bool{}}
 	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
 
@@ -103,6 +91,14 @@ type httpError struct {
 func (e *httpError) Error() string { return e.msg }
 
 func bad(format string, a ...any) error { return &httpError{400, fmt.Sprintf(format, a...)} }
+
+type access int
+
+const (
+	anyUser access = iota
+	dockerUser
+	adminUser
+)
 
 type handler func(r *http.Request) (any, error)
 
@@ -143,63 +139,83 @@ func decode(r *http.Request, v any) error {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	open := func(p string, h handler) { mux.HandleFunc(p, wrap(h)) }
-	// Tudo fora de status/setup/login exige o token de sessão. O token vai no
+	// Tudo fora de status e login exige o token de sessão. O token vai no
 	// cabeçalho Authorization, e não em cookie: cookies são compartilhados entre
 	// portas do mesmo servidor e seriam enviados aos apps instalados.
-	priv := func(p string, h handler) {
-		next := wrap(h)
+	//
+	// Cada rota diz quem pode usá-la, seguindo o que a conta pode no Linux: anyUser
+	// é qualquer conta, dockerUser quem acessa o Docker e adminUser quem tem sudo.
+	guard := func(p string, need access, next http.HandlerFunc) {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
-			if !s.auth.valid(r) {
+			u := s.auth.user(r)
+			if u == nil {
 				writeJSON(w, 401, map[string]string{"error": "sessão expirada, entre novamente"})
 				return
 			}
-			if r.Method != http.MethodGet {
-				log.Printf("ação: %s %s de %s", r.Method, r.URL.Path, r.RemoteAddr)
+			if need == adminUser && !u.Admin {
+				writeJSON(w, 403, map[string]string{"error": "o usuário " + u.Name + " não tem permissão de administrador (sudo) neste servidor"})
+				return
+			}
+			if need == dockerUser && !u.canDocker(s.docker.socket) {
+				writeJSON(w, 403, map[string]string{"error": "o usuário " + u.Name + " não tem acesso ao Docker neste servidor (grupo docker ou sudo)"})
+				return
+			}
+			if r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/terminal") {
+				log.Printf("ação: %s %s por %s de %s", r.Method, r.URL.Path, u.Name, r.RemoteAddr)
 			}
 			next(w, r)
 		})
 	}
+	priv := func(p string, need access, h handler) { guard(p, need, wrap(h)) }
 
 	open("GET /api/status", func(*http.Request) (any, error) {
-		return map[string]any{"configured": s.auth.configured(), "version": version}, nil
+		return map[string]any{"version": version}, nil
 	})
-	open("POST /api/setup", s.auth.setup)
 	open("POST /api/login", s.auth.login)
-	priv("POST /api/logout", s.auth.logout)
-	priv("POST /api/password", s.auth.changePassword)
+	priv("POST /api/logout", anyUser, s.auth.logout)
+	priv("GET /api/me", anyUser, func(r *http.Request) (any, error) {
+		u := s.auth.user(r)
+		if u == nil {
+			return nil, &httpError{401, "sessão expirada, entre novamente"}
+		}
+		return map[string]any{"user": u.Name, "home": u.Home, "admin": u.Admin, "docker": u.canDocker(s.docker.socket)}, nil
+	})
+	guard("POST /api/terminal", anyUser, s.openTerminal)
+	priv("POST /api/terminal/{id}/input", anyUser, s.terminals.input)
+	priv("POST /api/terminal/{id}/resize", anyUser, s.terminals.resize)
 
-	priv("GET /api/system", func(*http.Request) (any, error) { return s.system.snapshot(), nil })
-	priv("GET /api/jobs/{id}", s.jobs.get)
-	priv("GET /api/ports/free", freePort)
+	priv("GET /api/system", anyUser, func(*http.Request) (any, error) { return s.system.snapshot(), nil })
+	priv("GET /api/jobs/{id}", anyUser, s.jobs.get)
+	priv("GET /api/ports/free", anyUser, freePort)
 
-	priv("GET /api/docker/info", s.docker.info)
-	priv("GET /api/docker/containers", s.docker.containers)
-	priv("GET /api/docker/stats", s.docker.stats)
-	priv("GET /api/docker/containers/{id}/logs", s.docker.logs)
-	priv("POST /api/docker/containers/{id}/{action}", s.docker.containerAction)
-	priv("DELETE /api/docker/containers/{id}", s.docker.removeContainer)
-	priv("GET /api/docker/images", s.docker.images)
-	priv("DELETE /api/docker/images", s.docker.removeImage)
-	priv("POST /api/docker/images/prune", s.docker.pruneImages)
-	priv("POST /api/docker/images/pull", s.pullImage)
-	priv("GET /api/docker/volumes", s.docker.volumes)
-	priv("DELETE /api/docker/volumes/{name}", s.docker.removeVolume)
+	priv("GET /api/docker/info", dockerUser, s.docker.info)
+	priv("GET /api/docker/containers", dockerUser, s.docker.containers)
+	priv("GET /api/docker/stats", dockerUser, s.docker.stats)
+	priv("GET /api/docker/containers/{id}/logs", dockerUser, s.docker.logs)
+	priv("POST /api/docker/containers/{id}/{action}", dockerUser, s.docker.containerAction)
+	priv("DELETE /api/docker/containers/{id}", dockerUser, s.docker.removeContainer)
+	priv("GET /api/docker/images", dockerUser, s.docker.images)
+	priv("DELETE /api/docker/images", dockerUser, s.docker.removeImage)
+	priv("POST /api/docker/images/prune", dockerUser, s.docker.pruneImages)
+	priv("POST /api/docker/images/pull", dockerUser, s.pullImage)
+	priv("GET /api/docker/volumes", dockerUser, s.docker.volumes)
+	priv("DELETE /api/docker/volumes/{name}", dockerUser, s.docker.removeVolume)
 
-	priv("GET /api/catalog", func(*http.Request) (any, error) { return json.RawMessage(catalogJSON), nil })
-	priv("GET /api/apps", s.apps.list)
-	priv("POST /api/apps", s.apps.install)
-	priv("GET /api/apps/{name}", s.apps.get)
-	priv("PUT /api/apps/{name}", s.apps.edit)
-	priv("DELETE /api/apps/{name}", s.apps.remove)
-	priv("POST /api/apps/{name}/{action}", s.apps.action)
+	priv("GET /api/catalog", anyUser, func(*http.Request) (any, error) { return json.RawMessage(catalogJSON), nil })
+	priv("GET /api/apps", dockerUser, s.apps.list)
+	priv("POST /api/apps", dockerUser, s.apps.install)
+	priv("GET /api/apps/{name}", dockerUser, s.apps.get)
+	priv("PUT /api/apps/{name}", dockerUser, s.apps.edit)
+	priv("DELETE /api/apps/{name}", dockerUser, s.apps.remove)
+	priv("POST /api/apps/{name}/{action}", dockerUser, s.apps.action)
 
-	priv("GET /api/storage", s.storage.list)
-	priv("GET /api/storage/{disk}/smart", s.storage.smart)
-	priv("POST /api/storage/mount", s.storage.mount)
-	priv("POST /api/storage/unmount", s.storage.unmount)
-	priv("POST /api/storage/automount", s.storage.automount)
-	priv("POST /api/storage/format", s.storage.format)
-	priv("POST /api/storage/eject", s.storage.eject)
+	priv("GET /api/storage", anyUser, s.storage.list)
+	priv("GET /api/storage/{disk}/smart", adminUser, s.storage.smart)
+	priv("POST /api/storage/mount", adminUser, s.storage.mount)
+	priv("POST /api/storage/unmount", adminUser, s.storage.unmount)
+	priv("POST /api/storage/automount", adminUser, s.storage.automount)
+	priv("POST /api/storage/format", adminUser, s.storage.format)
+	priv("POST /api/storage/eject", adminUser, s.storage.eject)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})
@@ -209,7 +225,8 @@ func (s *server) routes() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		// O xterm.js cria folhas de estilo pela página, por isso o unsafe-inline.
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")

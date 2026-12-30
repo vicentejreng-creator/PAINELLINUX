@@ -17,11 +17,12 @@ import (
 )
 
 type docker struct {
-	hc *http.Client
+	socket string
+	hc     *http.Client
 }
 
 func newDocker(socket string) *docker {
-	return &docker{hc: &http.Client{
+	return &docker{socket: socket, hc: &http.Client{
 		Timeout: 90 * time.Second,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
