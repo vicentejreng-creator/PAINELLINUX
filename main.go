@@ -23,9 +23,6 @@ import (
 //go:embed web
 var webFS embed.FS
 
-//go:embed catalog.json
-var catalogJSON []byte
-
 var version = "dev"
 
 type server struct {
@@ -34,6 +31,7 @@ type server struct {
 	docker    *docker
 	jobs      *jobs
 	apps      *apps
+	catalog   *catalog
 	storage   *storage
 	system    *system
 	files     *files
@@ -77,6 +75,7 @@ func main() {
 	}
 	s := &server{auth: newAuth(), terminals: newTerminals(), docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
 	s.apps = &apps{dir: filepath.Join(dataDir, "apps"), jobs: s.jobs, docker: s.docker, busy: map[string]bool{}}
+	s.catalog = newCatalog(filepath.Join(dataDir, "catalog.json"), env("PAINEL_CATALOG_URL", defaultCatalogURL))
 	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
 
 	s.files = newFiles(s.auth.user, s.jobs)
@@ -216,7 +215,8 @@ func (s *server) routes() http.Handler {
 	priv("GET /api/docker/volumes", dockerUser, s.docker.volumes)
 	priv("DELETE /api/docker/volumes/{name}", dockerUser, s.docker.removeVolume)
 
-	priv("GET /api/catalog", anyUser, func(*http.Request) (any, error) { return json.RawMessage(catalogJSON), nil })
+	priv("GET /api/catalog", anyUser, s.catalog.get)
+	priv("POST /api/catalog/refresh", dockerUser, s.catalog.update)
 	priv("GET /api/apps", dockerUser, s.apps.list)
 	priv("POST /api/apps", dockerUser, s.apps.install)
 	priv("GET /api/apps/{name}", dockerUser, s.apps.get)

@@ -73,7 +73,7 @@
   "color": "#3465a4",
   "port": 8081,
   "desc": "Gerenciador de downloads torrent com interface web.",
-  "yaml": "services:\n  qbittorrent:\n    image: linuxserver/qbittorrent:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"1000\"\n      PGID: \"1000\"\n      TZ: \"{{TZ}}\"\n      WEBUI_PORT: \"{{PORT}}\"\n    ports:\n      - \"{{PORT}}:{{PORT}}\"\n      - \"6881:6881/tcp\"\n      - \"6881:6881/udp\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "yaml": "services:\n  qbittorrent:\n    image: linuxserver/qbittorrent:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n      WEBUI_PORT: \"{{PORT}}\"\n    ports:\n      - \"{{PORT}}:{{PORT}}\"\n      - \"6881:6881/tcp\"\n      - \"6881:6881/udp\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
   "note": "Usuário admin. A senha temporária aparece nos logs do container.",
   "media": true,
   "arch": [
@@ -194,6 +194,664 @@
    "amd64",
    "arm64",
    "arm"
+  ]
+ },
+ {
+  "id": "duckdns",
+  "title": "DuckDNS",
+  "category": "DDNS",
+  "icon": "globe",
+  "color": "#b0772a",
+  "port": 0,
+  "desc": "Endereço grátis (nome.duckdns.org) sempre apontando para a sua internet.",
+  "yaml": "services:\n  duckdns:\n    image: linuxserver/duckdns:latest\n    restart: unless-stopped\n    network_mode: host\n    environment:\n      TZ: \"{{TZ}}\"\n      SUBDOMAINS: \"{{DOMAIN}}\"\n      TOKEN: \"{{TOKEN}}\"\n",
+  "note": "Se o seu provedor usa CGNAT, o DDNS sozinho não permite acesso de fora: use o Cloudflare Tunnel ou o Tailscale.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "DOMAIN",
+    "label": "Subdomínio",
+    "hint": "Só o nome, sem .duckdns.org. Para mais de um, separe por vírgula."
+   },
+   {
+    "key": "TOKEN",
+    "label": "Token",
+    "hint": "Aparece no topo da página em duckdns.org depois de entrar.",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "noip",
+  "title": "No-IP",
+  "category": "DDNS",
+  "icon": "globe",
+  "color": "#5b8c2a",
+  "port": 0,
+  "desc": "Mantém o seu endereço do No-IP (ddns.net e outros) atualizado.",
+  "yaml": "services:\n  noip:\n    image: noipcom/noip-duc:latest\n    restart: unless-stopped\n    environment:\n      NOIP_USERNAME: \"{{USER}}\"\n      NOIP_PASSWORD: \"{{PASSWORD}}\"\n      NOIP_HOSTNAMES: \"{{DOMAIN}}\"\n",
+  "note": "Se o seu provedor usa CGNAT, o DDNS sozinho não permite acesso de fora: use o Cloudflare Tunnel ou o Tailscale.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ],
+  "fields": [
+   {
+    "key": "DOMAIN",
+    "label": "Endereço",
+    "hint": "Como casa.ddns.net. Para mais de um, separe por vírgula."
+   },
+   {
+    "key": "USER",
+    "label": "Usuário",
+    "hint": "O mais seguro é criar uma DDNS Key no site do No-IP e usar o usuário dela."
+   },
+   {
+    "key": "PASSWORD",
+    "label": "Senha",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "cloudflareddns",
+  "title": "Cloudflare DDNS",
+  "category": "DDNS",
+  "icon": "cloud",
+  "color": "#c9553d",
+  "port": 0,
+  "desc": "Mantém o seu domínio próprio na Cloudflare apontando para a sua internet.",
+  "yaml": "services:\n  cloudflareddns:\n    image: favonia/cloudflare-ddns:1\n    restart: unless-stopped\n    network_mode: host\n    user: \"1000:1000\"\n    read_only: true\n    cap_drop: [all]\n    security_opt: [\"no-new-privileges:true\"]\n    environment:\n      CLOUDFLARE_API_TOKEN: \"{{TOKEN}}\"\n      DOMAINS: \"{{DOMAIN}}\"\n      PROXIED: \"{{PROXIED}}\"\n",
+  "note": "Se o seu provedor usa CGNAT, o DDNS sozinho não permite acesso de fora: use o Cloudflare Tunnel ou o Tailscale.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ],
+  "fields": [
+   {
+    "key": "DOMAIN",
+    "label": "Domínio",
+    "hint": "Como casa.exemplo.com.br. Para mais de um, separe por vírgula."
+   },
+   {
+    "key": "TOKEN",
+    "label": "Token da API",
+    "hint": "Crie na Cloudflare em Perfil > Tokens de API, com a permissão de editar DNS da zona.",
+    "type": "password"
+   },
+   {
+    "key": "PROXIED",
+    "label": "Proteção da Cloudflare",
+    "hint": "Vale para os endereços que ele criar. O proxy esconde o seu IP, mas só serve para sites.",
+    "options": [
+     [
+      "false",
+      "Só DNS"
+     ],
+     [
+      "true",
+      "Com proxy (sites)"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ddnsgo",
+  "title": "DDNS-Go",
+  "category": "DDNS",
+  "icon": "globe",
+  "color": "#0f8fc7",
+  "port": 9876,
+  "desc": "DDNS com tela própria, para vários provedores, em IPv4 e IPv6.",
+  "yaml": "services:\n  ddnsgo:\n    image: jeessy/ddns-go:latest\n    restart: unless-stopped\n    network_mode: host\n    command: [\"-l\", \":{{PORT}}\", \"-f\", \"300\"]\n    environment:\n      TZ: \"{{TZ}}\"\n    volumes:\n      - \"{{DATA}}:/root\"\n",
+  "note": "Abra logo após instalar e crie o usuário e a senha: até lá, qualquer pessoa na rede pode fazer isso. Se o seu provedor usa CGNAT, o DDNS sozinho não permite acesso de fora: use o Cloudflare Tunnel ou o Tailscale.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "cloudflared",
+  "title": "Cloudflare Tunnel",
+  "category": "Rede",
+  "icon": "cloud",
+  "color": "#d9762b",
+  "port": 0,
+  "desc": "Acesse seus aplicativos de fora de casa sem abrir portas, mesmo com CGNAT.",
+  "yaml": "services:\n  cloudflared:\n    image: cloudflare/cloudflared:latest\n    restart: unless-stopped\n    network_mode: host\n    command: tunnel --no-autoupdate run\n    environment:\n      TUNNEL_TOKEN: \"{{TOKEN}}\"\n",
+  "note": "Precisa de um domínio na Cloudflare. O que você publicar fica acessível na internet, então não publique o painel.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "TOKEN",
+    "label": "Token do túnel",
+    "hint": "No site da Cloudflare, crie um túnel em Zero Trust e copie o token que aparece no comando de instalação.",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "tailscale",
+  "title": "Tailscale",
+  "category": "Rede",
+  "icon": "shield",
+  "color": "#4a5568",
+  "port": 0,
+  "desc": "VPN particular entre os seus aparelhos, sem abrir portas no roteador.",
+  "yaml": "services:\n  tailscale:\n    image: tailscale/tailscale:latest\n    restart: unless-stopped\n    network_mode: host\n    cap_add: [NET_ADMIN, NET_RAW]\n    devices:\n      - \"/dev/net/tun:/dev/net/tun\"\n    environment:\n      TS_AUTHKEY: \"{{TOKEN}}\"\n      TS_HOSTNAME: \"{{HOST}}\"\n      TS_STATE_DIR: \"/var/lib/tailscale\"\n      TS_USERSPACE: \"false\"\n      TS_AUTH_ONCE: \"true\"\n    volumes:\n      - \"{{DATA}}:/var/lib/tailscale\"\n",
+  "note": "Depois, instale o Tailscale no celular ou no computador com a mesma conta.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ],
+  "fields": [
+   {
+    "key": "TOKEN",
+    "label": "Chave de acesso (auth key)",
+    "hint": "Crie em login.tailscale.com, em Settings > Keys.",
+    "type": "password"
+   },
+   {
+    "key": "HOST",
+    "label": "Nome do servidor",
+    "hint": "Como ele aparece na sua rede Tailscale.",
+    "value": "servidor"
+   }
+  ]
+ },
+ {
+  "id": "wgeasy",
+  "title": "WireGuard Easy",
+  "category": "Rede",
+  "icon": "shield",
+  "color": "#a83246",
+  "port": 51821,
+  "desc": "VPN WireGuard própria, com tela para criar os acessos e QR Code.",
+  "yaml": "services:\n  wgeasy:\n    image: ghcr.io/wg-easy/wg-easy:15\n    restart: unless-stopped\n    environment:\n      INSECURE: \"true\"\n    ports:\n      - \"{{PORT}}:51821/tcp\"\n      - \"51820:51820/udp\"\n    volumes:\n      - \"{{DATA}}:/etc/wireguard\"\n      - \"/lib/modules:/lib/modules:ro\"\n    cap_add: [NET_ADMIN, SYS_MODULE]\n    sysctls:\n      - net.ipv4.ip_forward=1\n      - net.ipv4.conf.all.src_valid_mark=1\n      - net.ipv6.conf.all.disable_ipv6=0\n      - net.ipv6.conf.all.forwarding=1\n      - net.ipv6.conf.default.forwarding=1\n",
+  "note": "Abra a porta 51820 UDP no roteador e não abra a porta desta tela. Combine com um aplicativo de DDNS. Não funciona com CGNAT.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "pihole",
+  "title": "Pi-hole",
+  "category": "Rede",
+  "icon": "shield",
+  "color": "#b3322a",
+  "port": 8053,
+  "desc": "Bloqueia anúncios em toda a rede, com estatísticas de cada aparelho.",
+  "yaml": "services:\n  pihole:\n    image: pihole/pihole:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n      FTLCONF_webserver_api_password: \"{{PASSWORD}}\"\n      FTLCONF_dns_listeningMode: \"ALL\"\n    ports:\n      - \"{{PORT}}:80\"\n      - \"53:53/tcp\"\n      - \"53:53/udp\"\n    volumes:\n      - \"{{DATA}}:/etc/pihole\"\n",
+  "note": "Precisa da porta 53 livre, então não funciona junto com o AdGuard Home. No Ubuntu, o systemd-resolved costuma ocupá-la.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ],
+  "path": "/admin/",
+  "fields": [
+   {
+    "key": "PASSWORD",
+    "label": "Senha da tela do Pi-hole",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "plex",
+  "title": "Plex",
+  "category": "Mídia",
+  "icon": "film",
+  "color": "#c08a1e",
+  "port": 32400,
+  "desc": "Seus filmes e séries com capa e sinopse, em quase qualquer TV.",
+  "yaml": "services:\n  plex:\n    image: linuxserver/plex:latest\n    restart: unless-stopped\n    network_mode: host\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n      VERSION: \"docker\"\n      PLEX_CLAIM: \"{{CLAIM}}\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/media\"\n",
+  "note": "Usa a rede do servidor, por isso a porta 32400 é fixa.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "path": "/web",
+  "fields": [
+   {
+    "key": "CLAIM",
+    "label": "Código de vínculo",
+    "hint": "Pegue em plex.tv/claim. Ele vale por 4 minutos.",
+    "optional": true
+   }
+  ]
+ },
+ {
+  "id": "immich",
+  "title": "Immich",
+  "category": "Mídia",
+  "icon": "image",
+  "color": "#4250af",
+  "port": 2283,
+  "desc": "Backup das fotos do celular, com busca por pessoas e lugares, como o Google Fotos.",
+  "yaml": "services:\n  server:\n    image: ghcr.io/immich-app/immich-server:v4\n    restart: unless-stopped\n    environment: &env\n      TZ: \"{{TZ}}\"\n      DB_HOSTNAME: \"database\"\n      DB_USERNAME: \"postgres\"\n      DB_PASSWORD: \"{{SECRET}}\"\n      DB_DATABASE_NAME: \"immich\"\n      REDIS_HOSTNAME: \"redis\"\n      IMMICH_MACHINE_LEARNING_URL: \"http://machine-learning:3003\"\n    ports:\n      - \"{{PORT}}:2283\"\n    volumes:\n      - \"{{MEDIA}}/immich:/data\"\n      - \"{{DATA}}/cache:/cache\"\n    depends_on: [redis, database]\n  machine-learning:\n    image: ghcr.io/immich-app/immich-machine-learning:v4\n    restart: unless-stopped\n    environment: *env\n    volumes:\n      - \"{{DATA}}/modelos:/cache\"\n  redis:\n    image: valkey/valkey:9\n    restart: unless-stopped\n  database:\n    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0\n    restart: unless-stopped\n    shm_size: 128mb\n    environment:\n      POSTGRES_USER: \"postgres\"\n      POSTGRES_PASSWORD: \"{{SECRET}}\"\n      POSTGRES_DB: \"immich\"\n      POSTGRES_INITDB_ARGS: \"--data-checksums\"\n    volumes:\n      - \"{{DATA}}/banco:/var/lib/postgresql/data\"\n",
+  "note": "Recomendado para servidores com 6 GB de memória ou mais. As fotos ficam na pasta immich, dentro da pasta escolhida.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "navidrome",
+  "title": "Navidrome",
+  "category": "Mídia",
+  "icon": "music",
+  "color": "#2b7fd0",
+  "port": 4533,
+  "desc": "Sua coleção de músicas no navegador e em aplicativos de celular.",
+  "yaml": "services:\n  navidrome:\n    image: deluan/navidrome:latest\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:4533\"\n    volumes:\n      - \"{{DATA}}:/data\"\n      - \"{{MEDIA}}:/music:ro\"\n",
+  "note": "O primeiro acesso cria a conta de administrador.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "audiobookshelf",
+  "title": "Audiobookshelf",
+  "category": "Mídia",
+  "icon": "book",
+  "color": "#8a5a2b",
+  "port": 13378,
+  "desc": "Audiolivros e podcasts, lembrando onde você parou.",
+  "yaml": "services:\n  audiobookshelf:\n    image: ghcr.io/advplyr/audiobookshelf:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:80\"\n    volumes:\n      - \"{{DATA}}/config:/config\"\n      - \"{{DATA}}/metadata:/metadata\"\n      - \"{{MEDIA}}:/media\"\n",
+  "note": "Ao criar a biblioteca, procure os seus arquivos em /media.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "kavita",
+  "title": "Kavita",
+  "category": "Mídia",
+  "icon": "book",
+  "color": "#2f9e6b",
+  "port": 5000,
+  "desc": "Leitor de livros, quadrinhos e mangás no navegador.",
+  "yaml": "services:\n  kavita:\n    image: jvmilazz0/kavita:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:5000\"\n    volumes:\n      - \"{{DATA}}:/kavita/config\"\n      - \"{{MEDIA}}:/media\"\n",
+  "note": "Ao criar a biblioteca, procure os seus arquivos em /media.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "sonarr",
+  "title": "Sonarr",
+  "category": "Mídia",
+  "icon": "tv",
+  "color": "#1387a8",
+  "port": 8989,
+  "desc": "Organiza e acompanha as suas séries.",
+  "yaml": "services:\n  sonarr:\n    image: linuxserver/sonarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:8989\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "note": "No aplicativo, os seus arquivos aparecem em /downloads, a mesma pasta do qBittorrent e do Transmission.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "radarr",
+  "title": "Radarr",
+  "category": "Mídia",
+  "icon": "film",
+  "color": "#b0772a",
+  "port": 7878,
+  "desc": "Organiza e acompanha os seus filmes.",
+  "yaml": "services:\n  radarr:\n    image: linuxserver/radarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:7878\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "note": "No aplicativo, os seus arquivos aparecem em /downloads, a mesma pasta do qBittorrent e do Transmission.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "bazarr",
+  "title": "Bazarr",
+  "category": "Mídia",
+  "icon": "logs",
+  "color": "#7c4dbe",
+  "port": 6767,
+  "desc": "Busca legendas para os filmes e séries do Radarr e do Sonarr.",
+  "yaml": "services:\n  bazarr:\n    image: linuxserver/bazarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:6767\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "note": "No aplicativo, os seus arquivos aparecem em /downloads, a mesma pasta do qBittorrent e do Transmission.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "prowlarr",
+  "title": "Prowlarr",
+  "category": "Mídia",
+  "icon": "flow",
+  "color": "#c9553d",
+  "port": 9696,
+  "desc": "Reúne os indexadores de busca do Sonarr e do Radarr em um só lugar.",
+  "yaml": "services:\n  prowlarr:\n    image: linuxserver/prowlarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"1000\"\n      PGID: \"1000\"\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:9696\"\n    volumes:\n      - \"{{DATA}}:/config\"\n",
+  "note": "",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "seerr",
+  "title": "Seerr",
+  "category": "Mídia",
+  "icon": "store",
+  "color": "#5b4bc4",
+  "port": 5055,
+  "desc": "Página para a família pedir filmes e séries. Funciona com Jellyfin e Plex.",
+  "yaml": "services:\n  seerr:\n    image: ghcr.io/seerr-team/seerr:latest\n    restart: unless-stopped\n    init: true\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:5055\"\n    volumes:\n      - \"seerr:/app/config\"\nvolumes:\n  seerr:\n",
+  "note": "É o novo nome do Jellyseerr e do Overseerr.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "transmission",
+  "title": "Transmission",
+  "category": "Mídia",
+  "icon": "download",
+  "color": "#a83246",
+  "port": 9091,
+  "desc": "Gerenciador de downloads torrent simples e leve.",
+  "yaml": "services:\n  transmission:\n    image: linuxserver/transmission:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n      USER: \"{{USER}}\"\n      PASS: \"{{PASSWORD}}\"\n    ports:\n      - \"{{PORT}}:9091\"\n      - \"51413:51413/tcp\"\n      - \"51413:51413/udp\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/downloads\"\n",
+  "note": "",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "USER",
+    "label": "Usuário",
+    "hint": "",
+    "value": "admin"
+   },
+   {
+    "key": "PASSWORD",
+    "label": "Senha",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "vaultwarden",
+  "title": "Vaultwarden",
+  "category": "Segurança",
+  "icon": "lock",
+  "color": "#1b4fa0",
+  "port": 8222,
+  "desc": "Cofre de senhas compatível com os aplicativos do Bitwarden.",
+  "yaml": "services:\n  vaultwarden:\n    image: vaultwarden/server:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:80\"\n    volumes:\n      - \"{{DATA}}:/data\"\n",
+  "note": "Só funciona com HTTPS: publique com um domínio pelo Nginx Proxy Manager. Depois de criar a sua conta, acrescente SIGNUPS_ALLOWED: \"false\" no docker-compose para fechar o cadastro.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "duplicati",
+  "title": "Duplicati",
+  "category": "Segurança",
+  "icon": "shield",
+  "color": "#0a7cc4",
+  "port": 8200,
+  "desc": "Backup automático e criptografado para nuvem, outro disco ou servidor.",
+  "yaml": "services:\n  duplicati:\n    image: linuxserver/duplicati:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n      SETTINGS_ENCRYPTION_KEY: \"{{SECRET}}\"\n      DUPLICATI__WEBSERVICE_PASSWORD: \"{{PASSWORD}}\"\n    ports:\n      - \"{{PORT}}:8200\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/source\"\n",
+  "note": "No aplicativo, os seus arquivos aparecem em /source.",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "PASSWORD",
+    "label": "Senha da tela do Duplicati",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "paperless",
+  "title": "Paperless-ngx",
+  "category": "Arquivos",
+  "icon": "logs",
+  "color": "#17803d",
+  "port": 8010,
+  "desc": "Digitalize, busque e organize os seus documentos e contas.",
+  "yaml": "services:\n  app:\n    image: ghcr.io/paperless-ngx/paperless-ngx:latest\n    restart: unless-stopped\n    environment:\n      PAPERLESS_REDIS: \"redis://broker:6379\"\n      PAPERLESS_DBENGINE: \"sqlite\"\n      PAPERLESS_BIND_ADDR: \"0.0.0.0\"\n      PAPERLESS_SECRET_KEY: \"{{SECRET}}\"\n      PAPERLESS_TIME_ZONE: \"{{TZ}}\"\n      PAPERLESS_OCR_LANGUAGE: \"por+eng\"\n      PAPERLESS_OCR_LANGUAGES: \"por\"\n      PAPERLESS_ADMIN_USER: \"{{USER}}\"\n      PAPERLESS_ADMIN_PASSWORD: \"{{PASSWORD}}\"\n    ports:\n      - \"{{PORT}}:8000\"\n    volumes:\n      - \"{{DATA}}/data:/usr/src/paperless/data\"\n      - \"{{DATA}}/media:/usr/src/paperless/media\"\n      - \"{{DATA}}/entrada:/usr/src/paperless/consume\"\n    depends_on: [broker]\n  broker:\n    image: valkey/valkey:9-alpine\n    restart: unless-stopped\n",
+  "note": "Lê texto em português. Arquivos colocados na pasta entrada são importados sozinhos.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "USER",
+    "label": "Usuário",
+    "hint": "",
+    "value": "admin"
+   },
+   {
+    "key": "PASSWORD",
+    "label": "Senha",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "stirlingpdf",
+  "title": "Stirling PDF",
+  "category": "Arquivos",
+  "icon": "logs",
+  "color": "#b3322a",
+  "port": 8084,
+  "desc": "Junte, divida, converta e assine PDFs sem enviar nada para sites.",
+  "yaml": "services:\n  stirlingpdf:\n    image: stirlingtools/stirling-pdf:latest\n    restart: unless-stopped\n    environment:\n      SECURITY_ENABLELOGIN: \"false\"\n      SYSTEM_DEFAULTLOCALE: \"pt-BR\"\n    ports:\n      - \"{{PORT}}:8080\"\n    volumes:\n      - \"{{DATA}}:/configs\"\n",
+  "note": "Abre sem senha para quem estiver na sua rede.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "nodered",
+  "title": "Node-RED",
+  "category": "Casa",
+  "icon": "flow",
+  "color": "#8f0000",
+  "port": 1880,
+  "desc": "Automações visuais para casa e aparelhos conectados.",
+  "yaml": "services:\n  nodered:\n    image: nodered/node-red:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n    ports:\n      - \"{{PORT}}:1880\"\n    volumes:\n      - \"nodered:/data\"\nvolumes:\n  nodered:\n",
+  "note": "Abre sem senha para quem estiver na sua rede.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "mealie",
+  "title": "Mealie",
+  "category": "Casa",
+  "icon": "book",
+  "color": "#e58325",
+  "port": 9925,
+  "desc": "Receitas, cardápio da semana e lista de compras da família.",
+  "yaml": "services:\n  mealie:\n    image: ghcr.io/mealie-recipes/mealie:latest\n    restart: unless-stopped\n    environment:\n      TZ: \"{{TZ}}\"\n      ALLOW_SIGNUP: \"false\"\n    ports:\n      - \"{{PORT}}:9000\"\n    volumes:\n      - \"{{DATA}}:/app/data\"\n",
+  "note": "Entre com changeme@example.com e a senha MyPassword, e troque os dois.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "netdata",
+  "title": "Netdata",
+  "category": "Monitoramento",
+  "icon": "pulse",
+  "color": "#00a35c",
+  "port": 19999,
+  "desc": "Gráficos em tempo real de tudo o que acontece no servidor.",
+  "yaml": "services:\n  netdata:\n    image: netdata/netdata:stable\n    restart: unless-stopped\n    pid: host\n    cap_add: [SYS_PTRACE, SYS_ADMIN]\n    security_opt: [\"apparmor:unconfined\"]\n    ports:\n      - \"{{PORT}}:19999\"\n    volumes:\n      - \"config:/etc/netdata\"\n      - \"lib:/var/lib/netdata\"\n      - \"cache:/var/cache/netdata\"\n      - \"/:/host/root:ro,rslave\"\n      - \"/etc/passwd:/host/etc/passwd:ro\"\n      - \"/etc/group:/host/etc/group:ro\"\n      - \"/etc/os-release:/host/etc/os-release:ro\"\n      - \"/proc:/host/proc:ro\"\n      - \"/sys:/host/sys:ro\"\nvolumes:\n  config:\n  lib:\n  cache:\n",
+  "note": "Abre sem senha para quem estiver na sua rede.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "dozzle",
+  "title": "Dozzle",
+  "category": "Monitoramento",
+  "icon": "logs",
+  "color": "#3465a4",
+  "port": 8085,
+  "desc": "Logs de todos os containers em tempo real, com busca.",
+  "yaml": "services:\n  dozzle:\n    image: amir20/dozzle:latest\n    restart: unless-stopped\n    ports:\n      - \"{{PORT}}:8080\"\n    volumes:\n      - \"/var/run/docker.sock:/var/run/docker.sock:ro\"\n",
+  "note": "Abre sem senha para quem estiver na sua rede.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ]
+ },
+ {
+  "id": "grafana",
+  "title": "Grafana",
+  "category": "Monitoramento",
+  "icon": "pulse",
+  "color": "#d9762b",
+  "port": 3003,
+  "desc": "Painéis e gráficos com dados de várias fontes.",
+  "yaml": "services:\n  grafana:\n    image: grafana/grafana:latest\n    restart: unless-stopped\n    environment:\n      GF_SECURITY_ADMIN_PASSWORD: \"{{PASSWORD}}\"\n    ports:\n      - \"{{PORT}}:3000\"\n    volumes:\n      - \"grafana:/var/lib/grafana\"\nvolumes:\n  grafana:\n",
+  "note": "O usuário é admin.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64",
+   "arm"
+  ],
+  "fields": [
+   {
+    "key": "PASSWORD",
+    "label": "Senha do administrador",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "codeserver",
+  "title": "Code Server",
+  "category": "Desenvolvimento",
+  "icon": "code",
+  "color": "#0f6f9a",
+  "port": 8443,
+  "desc": "O VS Code no navegador, para editar arquivos do servidor.",
+  "yaml": "services:\n  codeserver:\n    image: linuxserver/code-server:latest\n    restart: unless-stopped\n    environment:\n      PUID: \"0\"\n      PGID: \"0\"\n      TZ: \"{{TZ}}\"\n      PASSWORD: \"{{PASSWORD}}\"\n      DEFAULT_WORKSPACE: \"/arquivos\"\n    ports:\n      - \"{{PORT}}:8443\"\n    volumes:\n      - \"{{DATA}}:/config\"\n      - \"{{MEDIA}}:/arquivos\"\n",
+  "note": "",
+  "media": true,
+  "arch": [
+   "amd64",
+   "arm64"
+  ],
+  "fields": [
+   {
+    "key": "PASSWORD",
+    "label": "Senha",
+    "hint": "",
+    "type": "password"
+   }
+  ]
+ },
+ {
+  "id": "wordpress",
+  "title": "WordPress",
+  "category": "Sites",
+  "icon": "globe",
+  "color": "#21759b",
+  "port": 8086,
+  "desc": "Crie um site, blog ou loja.",
+  "yaml": "services:\n  app:\n    image: wordpress:latest\n    restart: unless-stopped\n    environment:\n      WORDPRESS_DB_HOST: \"db\"\n      WORDPRESS_DB_NAME: \"wordpress\"\n      WORDPRESS_DB_USER: \"wordpress\"\n      WORDPRESS_DB_PASSWORD: \"{{SECRET}}\"\n    ports:\n      - \"{{PORT}}:80\"\n    volumes:\n      - \"{{DATA}}/html:/var/www/html\"\n    depends_on: [db]\n  db:\n    image: mariadb:lts\n    restart: unless-stopped\n    environment:\n      MARIADB_DATABASE: \"wordpress\"\n      MARIADB_USER: \"wordpress\"\n      MARIADB_PASSWORD: \"{{SECRET}}\"\n      MARIADB_RANDOM_ROOT_PASSWORD: \"yes\"\n    volumes:\n      - \"{{DATA}}/db:/var/lib/mysql\"\n",
+  "note": "O primeiro acesso cria a conta de administrador. Se for usar um domínio, configure-o antes de criar o site.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
+  ]
+ },
+ {
+  "id": "openwebui",
+  "title": "Open WebUI com Ollama",
+  "category": "IA",
+  "icon": "chat",
+  "color": "#4a5568",
+  "port": 3004,
+  "desc": "Converse com modelos de IA que rodam no seu servidor.",
+  "yaml": "services:\n  openwebui:\n    image: ghcr.io/open-webui/open-webui:main\n    restart: unless-stopped\n    environment:\n      OLLAMA_BASE_URL: \"http://ollama:11434\"\n      WEBUI_SECRET_KEY: \"{{SECRET}}\"\n    ports:\n      - \"{{PORT}}:8080\"\n    volumes:\n      - \"{{DATA}}/webui:/app/backend/data\"\n    depends_on: [ollama]\n  ollama:\n    image: ollama/ollama:latest\n    restart: unless-stopped\n    volumes:\n      - \"{{DATA}}/ollama:/root/.ollama\"\n",
+  "note": "Download grande, de vários GB. Precisa de 8 GB de memória ou mais, e sem placa de vídeo as respostas são lentas.",
+  "media": false,
+  "arch": [
+   "amd64",
+   "arm64"
   ]
  }
 ]

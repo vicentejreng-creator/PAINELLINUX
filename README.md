@@ -7,7 +7,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 ## O que faz
 
 - **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
-- **Loja:** 12 aplicativos prontos (Jellyfin, Nextcloud, File Browser, Home Assistant e outros) ou o seu próprio `docker-compose.yml`.
+- **Loja:** mais de 40 aplicativos prontos (Jellyfin, Immich, Nextcloud, Home Assistant, DDNS e outros) ou o seu próprio `docker-compose.yml`. A lista vem deste repositório e cresce sem atualizar o painel.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
 - **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
@@ -68,6 +68,31 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 - `/var/lib/painel-linux/apps/NOME/docker-compose.yml`: cada aplicativo, em formato comum do Docker Compose.
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
 - `/mnt/NOME`: discos montados pelo painel.
+
+## A lista da loja
+
+O painel busca o [`catalog.json`](catalog.json) da branch `main` deste repositório
+de hora em hora, quando a loja é aberta, ou pelo botão **Atualizar lista**. Para
+incluir um aplicativo, basta acrescentá-lo ali: ele aparece em todos os painéis.
+Sem internet, a loja usa a última lista recebida ou a que veio com o painel.
+Quem já instalou um aplicativo não é afetado por mudanças na lista.
+
+Quem altera esse arquivo decide o que a loja oferece, e os aplicativos rodam com
+acesso ao Docker: revise cada mudança e proteja a conta do GitHub com verificação
+em duas etapas.
+
+| Campo | Para que serve |
+| --- | --- |
+| `id`, `title`, `category`, `desc`, `icon`, `color`, `note` | Como o aplicativo aparece. Os ícones estão em `web/app.js`. |
+| `port`, `path` | Porta padrão (0 se não tem tela) e, se precisar, o caminho da página. |
+| `yaml` | O docker-compose, com `{{PORT}}`, `{{DATA}}`, `{{MEDIA}}`, `{{TZ}}` e `{{SECRET}}` (senha aleatória). |
+| `media` | `true` se usa `{{MEDIA}}`, a pasta dos arquivos do usuário. |
+| `fields` | Perguntas extras, como um token. Cada `key` vira `"{{KEY}}"` no `yaml`, sempre entre aspas duplas. |
+| `arch` | Processadores com imagem disponível: `amd64`, `arm64`, `arm`. |
+| `format` | Só quando o aplicativo exige um painel mais novo (`catalogFormat` em `catalog.go`). |
+
+Para usar outra lista, defina `PAINEL_CATALOG_URL` em `/etc/default/painel-linux`.
+O valor `off` desliga a busca. Confira a lista com `go test ./...` antes de publicar.
 
 ## Desenvolver
 
