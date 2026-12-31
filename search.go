@@ -107,7 +107,7 @@ func skipSearch(p string) bool {
 	case "/proc", "/sys", "/dev", "/run", "/var/lib/docker", "/var/lib/containerd":
 		return true
 	}
-	return isTrash(p) || filepath.Base(p) == bkTop
+	return slices.Contains(downMounts, p) || isTrash(p) || filepath.Base(p) == bkTop
 }
 
 // searchFiles roda com as credenciais do usuário: só aparece o que o Linux deixa

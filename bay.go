@@ -283,6 +283,14 @@ func (s *storage) planned() []fstabLine {
 	return fstabData(string(b))
 }
 
+// reserved são as pastas dos discos e das unidades de rede, mesmo desligados.
+func (s *storage) reserved() []fstabLine {
+	if s.network == nil {
+		return s.planned()
+	}
+	return append(s.planned(), s.network.dirs()...)
+}
+
 // deadMounts são montagens cujo disco não existe mais, porque o cabo foi puxado
 // ou a baia foi desligada. Elas seguram a pasta e impedem o disco de voltar.
 func deadMounts(mountinfo string, exists func(path string) bool) (dirs []string) {
@@ -545,6 +553,11 @@ func awayFrom(p string, ours []fstabLine, mounts [][2]string) string {
 }
 
 func (s *storage) away(p string) error {
+	if s.network != nil {
+		if err := s.network.away(p); err != nil {
+			return err
+		}
+	}
 	mounts := mountPoints()
 	if dir := awayFrom(p, s.planned(), mounts); dir != "" {
 		return errors.New("o disco de " + dir + " não está conectado ou não responde")

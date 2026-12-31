@@ -23,6 +23,7 @@ type storage struct {
 	allowLoop bool // só para testes
 	docker    *docker
 	jobs      *jobs
+	network   *network
 	release   func(dir string) // fecha as conexões de rede às pastas do disco
 	backingUp func(dir string) bool
 	busy      func(project string) bool // o painel está mexendo neste aplicativo
@@ -451,35 +452,43 @@ func (s *storage) mount(r *http.Request) (any, error) {
 
 // dirFree recusa a pasta reservada para outro disco, mesmo que ele esteja desligado.
 func (s *storage) dirFree(dir, uuid string) error {
-	for _, l := range s.planned() {
+	for _, l := range s.reserved() {
 		if l.Dir == dir && l.UUID != uuid {
-			return bad("a pasta %s é de outro disco, que monta sozinho nela; escolha outro nome", dir)
+			return bad("a pasta %s é de outro disco ou unidade de rede, que monta sozinho nela; escolha outro nome", dir)
 		}
 	}
 	return nil
 }
 
-func (s *storage) mountAt(n *blk, dir string, auto bool) error {
-	if err := s.dirFree(dir, str(n.UUID)); err != nil {
+// emptyDir confere se dá para montar em dir. uuid é de quem vai usar a pasta.
+func (s *storage) emptyDir(dir, uuid string) error {
+	if err := s.dirFree(dir, uuid); err != nil {
 		return err
 	}
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+		return nil
 	case err != nil:
 		return err
 	case !fi.IsDir():
 		return bad("%s existe e não é uma pasta", dir)
-	default:
-		if es, err := os.ReadDir(dir); err != nil || len(es) > 0 {
-			return bad("a pasta %s já tem arquivos ou outro disco; escolha outro nome", dir)
-		}
-		if out, _ := command("findmnt", "-n", "--mountpoint", dir); out != "" {
-			return bad("já existe um disco montado em %s", dir)
-		}
+	}
+	if es, err := os.ReadDir(dir); err != nil || len(es) > 0 {
+		return bad("a pasta %s já tem arquivos ou outro disco; escolha outro nome", dir)
+	}
+	if out, _ := command("findmnt", "-n", "--mountpoint", dir); out != "" {
+		return bad("já existe um disco montado em %s", dir)
+	}
+	return nil
+}
+
+func (s *storage) mountAt(n *blk, dir string, auto bool) error {
+	if err := s.emptyDir(dir, str(n.UUID)); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
 	fs := str(n.Fstype)
 	if _, err := command("mount", "-t", mountType(fs), "-o", mountOpts(fs), n.Path, dir); err != nil {
@@ -693,7 +702,7 @@ func (s *storage) newDir(dir string, d *blk) error {
 		own = own || slices.Contains(n.mounts(), dir)
 		uuids[str(n.UUID)] = true
 	})
-	for _, l := range s.planned() {
+	for _, l := range s.reserved() {
 		if l.Dir == dir && !uuids[l.UUID] {
 			return bad("a pasta %s é de outro disco; escolha outro nome", dir)
 		}

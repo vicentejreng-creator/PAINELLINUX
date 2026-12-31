@@ -1,4 +1,5 @@
 // Backup: cópia das pastas e aplicativos para outro disco, e a volta deles.
+import { mapDrive } from './network.js';
 import { h, icon, btn, iconBtn, size, meter, pct, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh } from './app.js';
 
 const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -20,7 +21,7 @@ export async function backupPage() {
   }
   if (!disk) { sets = []; seen = null; }
   const run = async () => { try { follow(await post('backup/run'), 'Backup concluído.'); refresh(); } catch (e) { toast(e.message); } };
-  return [head('Backup', 'Cópia das suas pastas e aplicativos em outro disco.', ready && !b.running && btn('Fazer backup agora', run, 'main')),
+  return [head('Backup', 'Cópia das suas pastas e aplicativos em outro disco ou computador.', ready && !b.running && btn('Fazer backup agora', run, 'main')),
     h('div', { class: 'stack' },
       b.running && running(b.running),
       ready ? summary(b, c, last) : intro(b),
@@ -29,9 +30,9 @@ export async function backupPage() {
 
 function intro(b) {
   return h('div', { class: 'card empty' }, h('h2', {}, 'Nenhum backup configurado'),
-    h('p', { class: 'muted' }, 'Escolha o que copiar e em qual disco. O disco não é formatado: a cópia fica numa pasta própria e os seus outros arquivos continuam lá.'),
+    h('p', { class: 'muted' }, 'Escolha o que copiar e onde guardar: um disco interno ou externo, ou uma unidade de rede. Nada é formatado: a cópia fica numa pasta própria e os seus outros arquivos continuam lá.'),
     b.disks.length ? btn('Configurar o backup', () => configure(b), 'main')
-      : [h('p', { class: 'note' }, 'Não encontrei nenhum disco além do disco do sistema. Conecte o HD externo e volte aqui.'), btn('Ver os discos', () => { location.hash = 'discos'; })]);
+      : [h('p', { class: 'note' }, 'Não encontrei nenhum disco além do disco do sistema. Conecte o HD externo ou mapeie uma pasta de outro computador.'), h('div', { class: 'row' }, btn('Ver os discos', () => { location.hash = 'discos'; }), btn('Mapear unidade de rede', () => mapDrive(null, refresh)))]);
 }
 
 function running(r) {
@@ -48,7 +49,7 @@ function summary(b, c, last) {
   const what = [c.allApps ? 'todos os aplicativos' : c.apps.length === 1 ? '1 aplicativo' : c.apps.length > 1 && c.apps.length + ' aplicativos', c.folders.length === 1 ? '1 pasta' : c.folders.length > 1 && c.folders.length + ' pastas'].filter(Boolean).join(' e ');
   const s = last && STATUS[last.status];
   return h('div', { class: 'stack' },
-    !d && h('p', { class: 'note bad' }, `O disco de backup (${c.name}) não está conectado.`),
+    !d && h('p', { class: 'note bad' }, c.disk.startsWith('rede:') ? `A unidade de rede do backup (${c.name}) não está conectada. Confira se o outro computador está ligado.` : `O disco de backup (${c.name}) não está conectado.`),
     h('div', { class: 'card list' },
       line('Último backup', last ? [h('span', { class: 'state ' + s[0] }, s[1]), ', ' + when(last.finished)] : 'ainda não foi feito'),
       last && h('div', { class: 'item', style: { gridTemplateColumns: 'minmax(0,1fr)', borderTop: 0, paddingTop: 0 } }, h('p', { class: 'small muted wrap' }, last.message),
@@ -59,7 +60,7 @@ function summary(b, c, last) {
 }
 
 function versions(b, c) {
-  const pick = b.disks.length > 1 && h('select', { 'aria-label': 'Disco com as cópias', style: { width: 'auto' }, onchange: (e) => { disk = e.target.value; showAll = false; refresh(); } }, b.disks.map((d) => h('option', { value: d.uuid, selected: d.uuid === disk }, d.title)));
+  const pick = b.disks.length > 1 && h('select', { 'aria-label': 'Onde estão as cópias', style: { width: 'auto' }, onchange: (e) => { disk = e.target.value; showAll = false; refresh(); } }, b.disks.map((d) => h('option', { value: d.uuid, selected: d.uuid === disk }, d.title)));
   const list = sets.map((s) => {
     const shown = showAll ? s.versions : s.versions.slice(0, 7);
     return h('div', { class: 'stack' }, !s.mine && h('p', { class: 'note' }, `Cópias feitas por outra instalação do painel, no servidor ${s.host}.`), s.error && h('p', { class: 'note bad' }, s.error),
@@ -67,7 +68,7 @@ function versions(b, c) {
         s.versions.length > shown.length && h('div', { class: 'item' }, btn(`Mostrar as outras ${s.versions.length - shown.length}`, () => { showAll = true; refresh(); }))));
   });
   return h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Versões para restaurar'), pick),
-    setsError ? h('p', { class: 'note bad' }, setsError) : list.length ? list : h('div', { class: 'card empty muted' }, !c.disk ? 'Nenhuma cópia neste disco.' : b.disks.some((d) => d.uuid === c.disk) ? 'As cópias aparecem aqui depois do primeiro backup.' : 'Ligue o disco de backup para ver as cópias guardadas nele.'));
+    setsError ? h('p', { class: 'note bad' }, setsError) : list.length ? list : h('div', { class: 'card empty muted' }, !c.disk ? 'Nenhuma cópia aqui.' : b.disks.some((d) => d.uuid === c.disk) ? 'As cópias aparecem aqui depois do primeiro backup.' : 'Ligue o disco ou o computador do backup para ver as cópias guardadas nele.'));
 }
 
 // ---- restaurar ----
@@ -144,7 +145,7 @@ function pickFolder(done) {
 
 async function configure(b) {
   const c = structuredClone(b.config), known = b.disks.some((d) => d.uuid === c.disk);
-  const target = field('Disco que guarda as cópias', { tag: 'select', options: [...(c.disk && !known ? [[c.disk, c.name + ' (desconectado)']] : []), ...b.disks.map((d) => [d.uuid, `${d.title}, ${d.mount ? size(d.free) + ' livres' : size(d.size)}${d.external ? ', externo' : ''}`])], value: c.disk || (b.disks.find((d) => d.external) || b.disks[0]).uuid }, 'O disco não é formatado. As cópias ficam na pasta painel-backup.');
+  const target = field('Onde guardar as cópias', { tag: 'select', options: [...(c.disk && !known ? [[c.disk, c.name + ' (desconectado)']] : []), ...b.disks.map((d) => [d.uuid, `${d.title}, ${d.mount ? size(d.free) + ' livres' : size(d.size)}${d.network ? ', na rede' : d.external ? ', externo' : ', interno'}`])], value: c.disk || (b.disks.find((d) => d.external) || b.disks[0]).uuid }, 'Nada é formatado. As cópias ficam na pasta painel-backup. Para guardar em outro computador ou NAS, mapeie antes a unidade de rede em Arquivos.');
   const warn = h('p', { class: 'note', hidden: true });
   const folders = h('div', { class: 'stack', style: { gap: '6px' } }), apps = h('div', { class: 'stack', style: { gap: '10px' } });
   const drawFolders = () => folders.replaceChildren(...(c.folders.length ? c.folders.map((f) => h('div', { class: 'row between who', style: { padding: '4px 6px 4px 14px', flexWrap: 'nowrap' } }, h('span', { class: 'wrap' }, f), iconBtn('trash', 'Tirar ' + f, () => { c.folders = c.folders.filter((x) => x !== f); drawFolders(); }))) : [h('p', { class: 'small muted' }, 'Nenhuma pasta escolhida.')]));

@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +31,7 @@ const ticketLife = 30 * time.Minute
 type files struct {
 	user func(*http.Request) *linuxUser
 	jobs *jobs
+	down func() []string // unidades de rede que não respondem; pode ser nil
 
 	rootHome string // onde fica a lixeira do modo administrador
 
@@ -86,6 +88,9 @@ func (f *files) call(ctx context.Context, u *linuxUser, q fileReq, body io.Reade
 		return nil, nil, err
 	}
 	defer conn.Close()
+	if f.down != nil && slices.Contains([]string{"places", "search", "trash-list", "trash-restore", "trash-purge"}, q.Op) {
+		q.Down = f.down()
+	}
 	line, _ := json.Marshal(q)
 	in := io.Reader(bytes.NewReader(append(line, '\n')))
 	if body != nil {

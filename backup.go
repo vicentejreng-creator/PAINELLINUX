@@ -32,6 +32,7 @@ type backup struct {
 	apps    *apps
 	docker  *docker
 	storage *storage
+	network *network
 	jobs    *jobs
 	// notify avisa a pessoa quando um backup automático falha. Pode ser nil.
 	notify func(kind, title, text string)
@@ -258,6 +259,7 @@ type bkDisk struct {
 	Size    uint64 `json:"size"`
 	Free    uint64 `json:"free"`
 	Extern  bool   `json:"external"`
+	Network bool   `json:"network,omitempty"`
 	Warning string `json:"warning,omitempty"`
 }
 
@@ -301,6 +303,23 @@ func (s *storage) candidates() ([]bkDisk, error) {
 	return out, nil
 }
 
+func (b *backup) candidates() ([]bkDisk, error) {
+	l, err := b.storage.candidates()
+	if err == nil && b.network != nil {
+		l = append(l, b.network.candidates()...)
+	}
+	return l, err
+}
+
+// scan lista os discos e as unidades de rede, para saber o que fica junto com o quê.
+func (b *backup) scan() ([]*blk, error) {
+	l, err := b.storage.scan()
+	if err == nil && b.network != nil {
+		l = append(l, b.network.asDisks()...)
+	}
+	return l, err
+}
+
 // heldDisk é um disco aberto pelo backup. Enquanto está aberto ele não pode ser
 // desmontado: sem isso, a cópia continuaria na pasta vazia do disco do sistema.
 type heldDisk struct {
@@ -313,10 +332,29 @@ type heldDisk struct {
 
 func (b *backup) hold(uuid string) (*heldDisk, error) {
 	s := b.storage
+	var unit netConf
+	id, remote := strings.CutPrefix(uuid, netKey)
+	if remote {
+		var err error
+		if b.network == nil {
+			return nil, bad("unidade de rede inválida")
+		}
+		if unit, err = b.network.ready(id); err != nil { // antes da trava: pode demorar
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h := b.disks[uuid]; h != nil {
 		h.refs++
+		return h, nil
+	}
+	if remote {
+		h := &heldDisk{dir: unit.dir(), refs: 1}
+		if err := h.open(); err != nil {
+			return nil, err
+		}
+		b.disks[uuid] = h
 		return h, nil
 	}
 	disks, err := s.scan()
@@ -349,18 +387,7 @@ func (b *backup) hold(uuid string) (*heldDisk, error) {
 		}
 		h.mounted = true
 	}
-	var in, up syscall.Stat_t
-	h.root, err = os.OpenRoot(h.dir)
-	if err == nil {
-		err = errors.Join(syscall.Stat(h.dir, &in), syscall.Stat(filepath.Dir(h.dir), &up))
-		if err == nil && in.Dev == up.Dev {
-			err = &httpError{409, "o disco de backup não está montado"}
-		}
-		if err != nil {
-			h.root.Close()
-		}
-	}
-	if err != nil {
+	if err := h.open(); err != nil {
 		if h.mounted {
 			_, _ = command("umount", h.dir)
 		}
@@ -368,6 +395,22 @@ func (b *backup) hold(uuid string) (*heldDisk, error) {
 	}
 	b.disks[uuid] = h
 	return h, nil
+}
+
+// open abre a pasta do disco e confere que ele está mesmo montado ali.
+func (h *heldDisk) open() (err error) {
+	if h.root, err = os.OpenRoot(h.dir); err != nil {
+		return err
+	}
+	var in, up syscall.Stat_t
+	err = errors.Join(syscall.Stat(h.dir, &in), syscall.Stat(filepath.Dir(h.dir), &up))
+	if err == nil && in.Dev == up.Dev {
+		err = &httpError{409, "o disco de backup não está montado"}
+	}
+	if err != nil {
+		h.root.Close()
+	}
+	return err
 }
 
 func (b *backup) drop(h *heldDisk) {
@@ -471,7 +514,7 @@ func (b *backup) appRoots(name, disk string, disks []*blk) (roots []bkRoot, skip
 	}
 	add := func(r bkRoot) {
 		if r.Store != path.Join(base, bkInstall) && sameDisk(disks, r.Path, disk) {
-			skip = append(skip, bkSkip{r.Path, "já fica no disco de backup"})
+			skip = append(skip, bkSkip{r.Path, "já fica no disco ou computador que guarda o backup"})
 			return
 		}
 		r.App = name
@@ -550,7 +593,7 @@ func (b *backup) installed() []string {
 }
 
 func (b *backup) listApps(r *http.Request) (any, error) {
-	disks, err := b.storage.scan()
+	disks, err := b.scan()
 	if err != nil {
 		return nil, err
 	}
@@ -600,7 +643,7 @@ func checkFolder(p string, disk string, disks []*blk) (string, error) {
 		}
 	}
 	if sameDisk(disks, real, disk) {
-		return "", bad("a pasta %s já fica no disco de backup. Se ele estragar, as duas cópias se perdem; escolha outro disco ou tire essa pasta", real)
+		return "", bad("a pasta %s já fica no disco ou computador que guarda o backup. Se ele estragar, as duas cópias se perdem; escolha outro lugar ou tire essa pasta", real)
 	}
 	return real, nil
 }
@@ -608,7 +651,7 @@ func checkFolder(p string, disk string, disks []*blk) (string, error) {
 // ---- configuração ----
 
 func (b *backup) status(*http.Request) (any, error) {
-	disks, err := b.storage.candidates()
+	disks, err := b.candidates()
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +688,7 @@ func (b *backup) save(r *http.Request) (any, error) {
 	old := b.conf
 	b.mu.Unlock()
 	// Um disco desconectado pode continuar escolhido, mas não ser escolhido agora.
-	cands, err := b.storage.candidates()
+	cands, err := b.candidates()
 	if err != nil {
 		return nil, err
 	}
@@ -654,9 +697,9 @@ func (b *backup) save(r *http.Request) (any, error) {
 	} else if in.Disk != "" && in.Disk == old.Disk {
 		in.Name = old.Name
 	} else {
-		return nil, bad("escolha o disco que vai guardar o backup")
+		return nil, bad("escolha onde guardar o backup")
 	}
-	disks, err := b.storage.scan()
+	disks, err := b.scan()
 	if err != nil {
 		return nil, err
 	}
@@ -863,7 +906,7 @@ func (b *backup) run(ctx context.Context, j *job, c bkConfig) (v *bkVersion, err
 			_ = set.recover()
 		}
 	}()
-	if f, err := set.root.Create("LEIA-ME.txt"); err == nil {
+	if f, err := set.create("LEIA-ME.txt"); err == nil {
 		_, _ = f.WriteString(bkReadme)
 		f.Close()
 	}
@@ -873,7 +916,7 @@ func (b *backup) run(ctx context.Context, j *job, c bkConfig) (v *bkVersion, err
 		j.logf("Versões antigas apagadas: %d", n)
 	}
 
-	disks, err := b.storage.scan()
+	disks, err := b.scan()
 	if err != nil {
 		return nil, err
 	}
