@@ -3,10 +3,11 @@ import { dashboard } from './dashboard.js';
 import { filesPage } from './files.js';
 import { usersCard, changeOwn } from './users.js';
 import { alertsPage } from './alerts.js';
+import { serverCards, notices, appNote } from './server.js';
 
 // Toda a tela é montada com nós do DOM (nunca innerHTML), porque nomes de
 // containers, discos e logs podem conter qualquer texto.
-export { h, icon, btn, iconBtn, size, meter, gib, pct, uptime, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh, getToken };
+export { h, icon, btn, iconBtn, size, meter, gib, pct, uptime, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh, getToken, act };
 
 const ICONS = {
   grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
@@ -37,6 +38,7 @@ const ICONS = {
   book: 'M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', tv: 'M4 7h16v12H4zM8 3l4 4 4-4',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3', code: 'M8 7l-5 5 5 5M16 7l5 5-5 5', chat: 'M4 5h16v11H10l-5 4v-4H4z',
   play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', restart: 'M20 12a8 8 0 11-2.500-5.800M20 3v5h-5',
+  power: 'M12 3v8M7 6a8 8 0 1010 0',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', logs: 'M5 6h14M5 10h14M5 14h9M5 18h9', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14',
 };
 
@@ -223,30 +225,31 @@ function appState(a, cs) {
 }
 
 async function home() {
-  const [sys, cs, apps, ds] = await Promise.all([get('system'), me.docker ? get('docker/containers').catch((e) => e) : [], me.docker ? get('apps') : [], get('storage').catch(() => [])]);
+  const [sys, cs, apps, ds, up, warn] = await Promise.all([get('system'), me.docker ? get('docker/containers').catch((e) => e) : [], me.docker ? get('apps') : [], get('storage').catch(() => []),
+    me.docker ? get('updates/apps').catch(() => ({ apps: {} })) : { apps: {} }, me.admin ? notices() : null]);
   const list = Array.isArray(cs) ? cs : [], names = new Set(apps.map((a) => a.name)), others = list.filter((c) => !names.has(c.project) && c.ports.some((p) => p.type === 'tcp'));
-  const card = (name, meta, st, port, more) => h('div', { class: 'card app' + (st[2] ? '' : ' off') }, tile(name, meta),
+  const card = (name, meta, st, port, more, fresh) => h('div', { class: 'card app' + (st[2] ? '' : ' off') }, tile(name, meta),
     port && st[2] ? h('a', { class: 'open cut', href: appURL(port, meta.path), target: '_blank', rel: 'noopener' }, meta.title || name) : h('b', { class: 'cut' }, meta.title || name),
-    h('span', { class: 'state ' + st[0] }, st[1]), h('div', { class: 'more' }, more));
-  return [dashboard(sys, ds),
+    h('span', { class: 'state ' + st[0] }, st[1]), fresh && h('span', { class: 'pill sys' }, 'Versão nova'), h('div', { class: 'more' }, more));
+  return [dashboard(sys, ds), warn,
     h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Aplicativos'), me.docker && btn([icon('plus'), 'Adicionar'], () => { location.hash = 'loja'; })),
       !Array.isArray(cs) && h('p', { class: 'note bad' }, cs.message),
       !me.docker ? h('div', { class: 'card empty' }, h('h2', {}, 'Sem acesso ao Docker'), h('p', { class: 'muted' }, `O usuário ${me.user} não está no grupo docker nem tem sudo neste servidor.`))
         : apps.length + others.length === 0
         ? h('div', { class: 'card empty' }, h('h2', {}, 'Nenhum aplicativo ainda'), h('p', { class: 'muted' }, 'Instale o primeiro pela loja ou cole um docker-compose seu.'), btn('Abrir a loja', () => { location.hash = 'loja'; }, 'main'))
         : h('div', { class: 'apps' },
-          apps.map((a) => card(a.name, a.meta, appState(a, list), a.meta.port, iconBtn('more', 'Opções de ' + (a.meta.title || a.name), () => manage(a.name)))),
+          apps.map((a) => card(a.name, a.meta, appState(a, list), a.meta.port, iconBtn('more', 'Opções de ' + (a.meta.title || a.name), () => manage(a.name)), up.apps[a.name]?.available)),
           others.map((c) => card(c.name, {}, c.state === 'running' ? ['on', 'Ligado', 1] : ['', 'Parado', 0], c.ports.find((p) => p.type === 'tcp').public, iconBtn('more', 'Opções de ' + c.name, () => { location.hash = 'docker'; })))))];
 }
 
 async function manage(name) {
-  let a, cs;
-  try { [a, cs] = await Promise.all([get('apps/' + name), get('docker/containers')]); } catch (e) { return toast(e.message); }
+  let a, cs, up;
+  try { [a, cs, up] = await Promise.all([get('apps/' + name), get('docker/containers'), get('updates/apps')]); } catch (e) { return toast(e.message); }
   const mine = cs.filter((c) => c.project === name), on = mine.some((c) => c.state === 'running');
   const run = (label, action, ok) => btn(label, async () => { try { const j = await post(`apps/${name}/${action}`); d.close(); follow(j, ok); } catch (e) { toast(e.message); } });
   const title = a.meta.title || name;
   const d = modal({
-    title, cancel: 'Fechar', body: h('div', { class: 'stack' }, a.meta.note && h('p', { class: 'note' }, a.meta.note),
+    title, cancel: 'Fechar', body: h('div', { class: 'stack' }, a.meta.note && h('p', { class: 'note' }, a.meta.note), appNote(up.apps[name]),
       h('div', { class: 'row' }, on && a.meta.port > 0 && h('a', { class: 'btn main', href: appURL(a.meta.port, a.meta.path), target: '_blank', rel: 'noopener' }, 'Abrir'),
         on ? [run('Parar', 'stop', 'Aplicativo parado.'), run('Reiniciar', 'restart', 'Aplicativo reiniciado.')] : run('Ligar', 'start', 'Aplicativo ligado.'), run('Atualizar', 'update', 'Aplicativo atualizado.')),
       h('div', {}, mine.map((c) => h('div', { class: 'item' }, h('div', {}, h('b', {}, c.name), h('div', { class: 'facts' }, h('span', { class: 'state ' + (c.state === 'running' ? 'on' : '') }, c.status))), btn('Ver logs', () => logs(c))))),
@@ -465,7 +468,7 @@ async function arrive() {
 }
 async function settings() {
   const own = () => changeOwn(me.user, setToken);
-  const [sys, st, port, users] = await Promise.all([get('system'), get('status'), get('port'), me.admin && usersCard(own)]);
+  const [sys, st, port, users] = await Promise.all([get('system'), get('status'), get('port'), me.admin && usersCard(own)]), extra = me.admin ? await serverCards(sys.os) : null;
   const can = me.admin ? 'administrador: tudo no painel' : me.docker ? 'Docker e aplicativos; discos só para consulta' : 'consulta do sistema e dos discos';
   const line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
   const theme = field('Aparência', { tag: 'select', options: [['dark', 'Fundo escuro'], ['light', 'Fundo claro'], ['auto', 'Igual ao do aparelho']], value: painelTema.get(), onchange: (e) => painelTema.set(e.target.value) }, 'Vale só para este navegador.');
@@ -474,6 +477,7 @@ async function settings() {
     h('div', { class: 'card list' }, h('div', { class: 'item' }, h('span', { class: 'muted' }, 'Porta de acesso'), h('div', { class: 'row' }, h('span', { class: 'num' }, port.port), me.admin && btn('Mudar', () => changePort(port), 'slim')))),
     me.admin && h('div', { class: 'card list' }, h('div', { class: 'item' }, h('span', { class: 'muted' }, 'Avisos no celular'), btn([icon('bell'), 'Configurar'], () => { location.hash = 'avisos'; }, 'slim'))),
     port.saved !== port.port && h('p', { class: 'note warn' }, `A porta escolhida, ${port.saved}, estava ocupada por outro programa quando o painel iniciou. Por isso ele abriu na ${port.port}.`),
+    extra,
     h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
     h('div', { class: 'row' }, btn('Sair', async () => { await post('logout').catch(() => {}); setToken(null); start(); }))),
   ];

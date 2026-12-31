@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,9 @@ var webFS embed.FS
 
 var version = "dev"
 
+// runID muda a cada início do painel: é como a tela sabe que ele voltou.
+var runID = rand.Text()
+
 type server struct {
 	auth      *auth
 	terminals *terminals
@@ -39,6 +43,8 @@ type server struct {
 	shares    *shares
 	accounts  *accounts
 	alerts    *alerts
+	updates   *updates
+	power     *power
 }
 
 func env(key, def string) string {
@@ -105,11 +111,17 @@ func main() {
 	go s.alerts.run()
 	newWatcher(s.alerts, s.storage, s.apps, s.docker).run()
 
+	s.updates = newUpdates(dataDir, env("PAINEL_UPDATE_URL", defaultUpdateURL), s.jobs, newAppUpdates(s.apps))
+	s.power = newPower(s.jobs, s.updates)
+	s.updates.power = s.power
+	s.apps.changed = s.updates.apps.again
+
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
 	if err := s.ports.open(env("PAINEL_ADDR", ":"+strconv.Itoa(defaultPort))); err != nil {
 		log.Fatal(err)
 	}
+	go s.updates.loop()
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
@@ -209,7 +221,7 @@ func (s *server) routes() http.Handler {
 	priv := func(p string, need access, h handler) { guard(p, need, wrap(h)) }
 
 	open("GET /api/status", func(*http.Request) (any, error) {
-		return map[string]any{"version": version}, nil
+		return map[string]any{"version": version, "run": runID}, nil
 	})
 	open("POST /api/login", s.auth.login)
 	priv("POST /api/logout", anyUser, s.auth.logout)
@@ -302,6 +314,17 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/alerts/email", adminUser, s.alerts.emailSave)
 	priv("POST /api/alerts/{channel}/test", adminUser, s.alerts.test)
 	priv("DELETE /api/alerts/{channel}", adminUser, s.alerts.disconnect)
+	priv("GET /api/power", adminUser, s.power.state)
+	priv("POST /api/power", adminUser, s.power.set)
+	priv("DELETE /api/power", adminUser, s.power.cancel)
+
+	priv("GET /api/updates", adminUser, s.updates.state)
+	priv("POST /api/updates/check", adminUser, s.updates.check)
+	priv("GET /api/updates/task", adminUser, s.updates.taskLog)
+	priv("POST /api/updates/panel", adminUser, s.updates.updatePanel)
+	priv("POST /api/updates/system", adminUser, s.updates.updateSystem)
+	priv("GET /api/updates/apps", dockerUser, s.updates.apps.state)
+	priv("POST /api/updates/apps", dockerUser, s.updates.apps.check)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})

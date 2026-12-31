@@ -130,3 +130,5 @@ code{font:.92em ui-monospace,Menlo,Consolas,monospace;background:var(--soft);pad
 @media (max-width:1000px){.files{grid-template-columns:minmax(0,1fr)}.places{display:flex;overflow-x:auto;align-items:center}.places button{flex:none}.places .admin{padding:0 10px;flex:none}}
 @media (max-width:760px){.fr,.trashlist .fr{grid-template-columns:20px 24px minmax(0,1fr) 74px 30px}.foundlist .fr{grid-template-columns:24px minmax(0,1fr) 74px 30px}.fm,.fo,.fh .th:nth-of-type(3){display:none}.tools{width:100%}.tools input{width:100%!important}.filebar .btn.flat span{display:none}.tray{bottom:84px}}
 .steps{margin:0;padding-left:22px;display:grid;gap:7px}dialog p a:not(.btn),.steps a,.note a{color:var(--accent)}.rule{border:0;border-top:1px solid var(--line);margin:0;width:100%}.under{margin-left:28px}label.c input:disabled+span{opacity:.5}
+.notices{margin-bottom:18px}.notices .note{padding:8px 8px 8px 14px}
+.pkgs{max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:10px}.pkgs>div{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;padding:8px 12px;border-top:1px solid var(--line)}.pkgs>div:first-child{border-top:0}
