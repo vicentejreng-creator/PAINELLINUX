@@ -17,6 +17,7 @@ let cur = null, writable = false, entries = [], filter = '', limit = 500;
 let sort = { by: 'name', up: true }, grid = localStorage.getItem('painel-grade') === '1', hidden = false;
 let clip = null; // { paths, move, admin }
 const picked = new Set();
+let reveal = ''; // item a destacar quando a pasta dele abrir
 
 const join = (dir, name) => (dir === '/' ? '/' : dir + '/') + name;
 const parent = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
@@ -27,9 +28,12 @@ const count = (n) => (n === 1 ? '1 item' : `${n} itens`);
 const rwx = (m) => [6, 3, 0].map((s) => ((m >> s) & 4 ? 'r' : '-') + ((m >> s) & 2 ? 'w' : '-') + ((m >> s) & 1 ? 'x' : '-')).join('');
 
 function hashPath() {
-  const i = location.hash.indexOf('/');
-  try { return i < 0 ? '' : decodeURIComponent(location.hash.slice(i)); } catch { return ''; }
+  const h = location.hash.split('?')[0], i = h.indexOf('/');
+  try { return i < 0 ? '' : decodeURIComponent(h.slice(i)); } catch { return ''; }
 }
+// Lixeira e busca ficam depois de um ?, que nos nomes de pastas vira %3F.
+const hashQuery = () => new URLSearchParams(location.hash.split('?')[1] || '');
+const searchURL = (dir, text, here) => '#arquivos' + dir.split('/').map(encodeURIComponent).join('/') + '?' + new URLSearchParams({ busca: text, ...(here && { aqui: 1 }) });
 
 export async function filesPage() {
   // Outra pessoa pode ter entrado sem recarregar a página.
@@ -38,7 +42,9 @@ export async function filesPage() {
     const r = await get('files/places' + q({}));
     places = r.places; isAdmin = r.admin; account = r.user; home = places[0]?.path || '/';
   }
-  const path = hashPath() || home;
+  const path = hashPath() || home, view = hashQuery();
+  if (view.has('lixeira')) return trashPage();
+  if (view.get('busca')) return searchPage(path, view.get('busca'), view.has('aqui'));
   if (path !== cur) { cur = path; picked.clear(); filter = ''; limit = 500; }
   let fail = '';
   const shared = isAdmin ? get('shares').then((r) => r.shares, () => []) : [];
@@ -46,6 +52,10 @@ export async function filesPage() {
     const r = await get('files' + q({ path }));
     entries = r.entries; writable = r.writable;
     const names = new Set(entries.map((e) => e.name)); for (const n of picked) if (!names.has(n)) picked.delete(n);
+    if (reveal && parent(reveal) === path) {
+      const n = reveal.slice(reveal.lastIndexOf('/') + 1); reveal = '';
+      if (names.has(n)) { picked.add(n); hidden ||= n[0] === '.'; limit = Math.max(limit, entries.length); setTimeout(() => document.querySelector('.filelist .fr.on')?.scrollIntoView({ block: 'center' }), 100); }
+    }
   } catch (e) { fail = e.message; entries = []; writable = false; }
   shares = await shared;
   return page(fail);
@@ -56,7 +66,10 @@ function page(fail) {
   const redraw = () => { bar.hidden = !!fail && !clip; drawBar(bar, redraw); drawList(list, redraw, fail); };
   const crumbs = [['/', '/']]; let acc = '';
   for (const p of cur.split('/').filter(Boolean)) { acc += '/' + p; crumbs.push([p, acc]); }
-  const search = h('input', { type: 'search', placeholder: 'Filtrar nesta pasta', 'aria-label': 'Filtrar nesta pasta', value: filter, oninput: (e) => { filter = e.target.value; drawList(list, redraw, fail); } });
+  const go = (here) => { location.hash = searchURL(cur, filter.trim(), here); };
+  const more = h('div', { class: 'row searchmore' }, h('span', { class: 'muted' }, 'Não está aqui?'), cur !== '/' && btn('Buscar também nas subpastas', () => go(true), 'chip'), btn([icon('search'), 'Buscar em todas as pastas'], () => go(false), 'chip'));
+  const search = h('input', { type: 'search', placeholder: 'Buscar', 'aria-label': 'Buscar nesta pasta; Enter busca em todas', value: filter, oninput: (e) => { filter = e.target.value; more.hidden = !filter.trim(); drawList(list, redraw, fail); }, onkeydown: (e) => { if (e.key === 'Enter' && filter.trim()) go(false); } });
+  more.hidden = !filter.trim();
   const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => { upload([...e.target.files].map((f) => [f, f.name])); e.target.value = ''; } });
   const pickDir = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => { upload([...e.target.files].map((f) => [f, f.webkitRelativePath || f.name])); e.target.value = ''; } });
   redraw();
@@ -64,7 +77,7 @@ function page(fail) {
     h('div', { class: 'row between' },
       h('div', { class: 'crumbs row', role: 'navigation', 'aria-label': 'Caminho' }, iconBtn('up', 'Pasta acima', () => open(parent(cur))), crumbs.map(([n, p], i) => h('button', { type: 'button', class: 'crumb', 'aria-current': i === crumbs.length - 1 ? 'location' : null, onclick: () => open(p) }, n))),
       h('div', { class: 'row tools' }, search, iconBtn(grid ? 'rows' : 'grid', grid ? 'Ver em lista' : 'Ver em grade', () => { grid = !grid; localStorage.setItem('painel-grade', grid ? '1' : '0'); refresh(); }))),
-    bar, list);
+    more, bar, list);
   let depth = 0;
   const files = (e) => writable && [...e.dataTransfer.types].includes('Files');
   box.addEventListener('dragenter', (e) => { if (files(e)) { e.preventDefault(); depth++; box.classList.add('drop'); } });
@@ -74,13 +87,18 @@ function page(fail) {
 
   // O menu do navegador só continua nos campos de texto, onde serve para colar.
   const zone = h('div', { class: 'files', oncontextmenu: (e) => { if (e.target.closest('input:not([type=checkbox])')) return; e.preventDefault(); if (!fail && box.contains(e.target)) menuAt(e, folderMenu(() => pickFiles.click(), () => pickDir.click(), redraw)); } });
-  const toggle = check('Modo administrador', admin);
-  toggle.input.addEventListener('change', () => { admin = toggle.input.checked; places = null; refresh(); });
   return [
     head('Arquivos', null, h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: () => newItem() }, icon('plus'), 'Novo'), h('button', { type: 'button', class: 'btn', disabled: !writable, onclick: () => pickDir.click() }, 'Enviar pasta'), h('button', { type: 'button', class: 'btn main', disabled: !writable, onclick: () => pickFiles.click() }, icon('upload'), 'Enviar arquivos'), pickFiles, pickDir),
-    admin && h('p', { class: 'note warn files-admin' }, 'Modo administrador: você está agindo como root e pode alterar qualquer arquivo do servidor.'),
-    (zone.append(h('aside', { class: 'places' }, places.map((p) => h('button', { type: 'button', 'aria-current': p.path === cur ? 'page' : null, onclick: () => open(p.path), oncontextmenu: (e) => menuAt(e, placeMenu(p)) }, icon(p.icon), h('span', { class: 'cut' }, p.name))),
-      isAdmin && h('button', { type: 'button', onclick: sharesDialog }, icon('share'), h('span', { class: 'cut' }, 'Compartilhadas')), isAdmin && h('div', { class: 'admin' }, toggle.el)), box), zone)];
+    adminNote(),
+    (zone.append(sidebar(cur), box), zone)];
+}
+const adminNote = () => admin && h('p', { class: 'note warn files-admin' }, 'Modo administrador: você está agindo como root e pode alterar qualquer arquivo do servidor.');
+function sidebar(now) {
+  const toggle = check('Modo administrador', admin);
+  toggle.input.addEventListener('change', () => { admin = toggle.input.checked; places = null; refresh(); });
+  return h('aside', { class: 'places' }, places.map((p) => h('button', { type: 'button', 'aria-current': p.path === now ? 'page' : null, onclick: () => open(p.path), oncontextmenu: (e) => menuAt(e, placeMenu(p)) }, icon(p.icon), h('span', { class: 'cut' }, p.name))),
+    h('button', { type: 'button', 'aria-current': now === '?lixeira' ? 'page' : null, onclick: () => { location.hash = '#arquivos/?lixeira'; } }, icon('trash'), h('span', { class: 'cut' }, 'Lixeira')),
+    isAdmin && h('button', { type: 'button', onclick: sharesDialog }, icon('share'), h('span', { class: 'cut' }, 'Compartilhadas')), isAdmin && h('div', { class: 'admin' }, toggle.el));
 }
 
 // ---- menu do botão direito ----
@@ -115,7 +133,7 @@ function itemMenu(e, redraw) {
   return [
     one && [dir ? 'folder' : 'file', 'Abrir', () => openEntry(e)], ['download', one ? 'Baixar' : `Baixar ${count(sel.length)}`, () => download(paths)], null,
     ['copy', 'Copiar', take(false)], ['cut', 'Mover', take(true)], one && dir && !!clip && ['paste', clip.move ? 'Mover para esta pasta' : 'Colar nesta pasta', () => paste(path)],
-    one && ['pencil', 'Renomear', () => rename(e)], null,
+    one && ['pencil', 'Renomear', () => rename(e)], one && isZip(e) && ['archive', 'Extrair aqui', () => unzip(path), { disabled: !writable }], null,
     one && dir && !e.link && shareItem(path), one && !e.link && ['info', 'Propriedades', () => props(path)], null,
     ['trash', 'Excluir', () => remove(sel), { danger: true }]];
 }
@@ -136,7 +154,7 @@ function drawBar(bar, redraw) {
   bar.replaceChildren(...(sel.length ? [
     h('b', {}, count(sel.length)), b('download', 'Baixar', () => download(paths)),
     b('copy', 'Copiar', () => { clip = { paths, move: false, admin }; clear(); }), b('cut', 'Mover', () => { clip = { paths, move: true, admin }; clear(); }),
-    one && b('pencil', 'Renomear', () => rename(one)), one && !one.link && b('info', 'Propriedades', () => props(join(cur, one.name))),
+    one && b('pencil', 'Renomear', () => rename(one)), one && writable && isZip(one) && b('archive', 'Extrair aqui', () => unzip(join(cur, one.name))), one && !one.link && b('info', 'Propriedades', () => props(join(cur, one.name))),
     b('trash', 'Excluir', () => remove(sel), 'danger'), h('span', { class: 'grow' }), btn('Limpar seleção', clear, 'flat'),
   ] : clip ? [
     h('span', { class: 'grow' }, `${count(clip.paths.length)} para ${clip.move ? 'mover' : 'copiar'}. Abra a pasta de destino.`),
@@ -176,7 +194,7 @@ async function download(paths) {
   try { const a = h('a', { href: await ticket(paths), download: '' }); document.body.append(a); a.click(); a.remove(); } catch (e) { toast(e.message); }
 }
 async function openEntry(e) {
-  const p = join(cur, e.name), k = kindOf(e);
+  const p = e.path || join(cur, e.name), k = kindOf(e);
   if (k === 'dir') return open(p);
   if (e.type !== 'file') return toast('Este item não é um arquivo comum.');
   try {
@@ -193,7 +211,7 @@ async function openEntry(e) {
       if (t) return edit(p, e, t);
     }
   } catch (x) { return toast(x.message); }
-  modal({ title: e.name, cancel: 'Fechar', body: h('div', { class: 'stack' }, h('p', { class: 'muted' }, `${size(e.size)}, modificado em ${date(e.mtime)}`), h('p', {}, 'Este tipo de arquivo não abre no painel.'), h('div', {}, btn([icon('download'), 'Baixar'], () => download([p]), 'main'))) });
+  modal({ title: e.name, cancel: 'Fechar', body: h('div', { class: 'stack' }, h('p', { class: 'muted' }, `${size(e.size)}, modificado em ${date(e.mtime)}`), h('p', {}, isZip(e) ? 'Extraia para ver o que há dentro.' : 'Este tipo de arquivo não abre no painel.'), h('div', { class: 'row' }, isZip(e) && btn([icon('archive'), 'Extrair aqui'], (ev) => { ev.target.closest('dialog').close(); unzip(p); }, 'main'), btn([icon('download'), 'Baixar'], () => download([p]), isZip(e) ? '' : 'main'))) });
 }
 function edit(p, e, t) {
   const crlf = t.text.includes('\r\n'); // a caixa de texto só devolve \n
@@ -324,8 +342,17 @@ async function sharesDialog() {
     : h('p', { class: 'muted' }, 'Nenhuma pasta compartilhada. Clique com o botão direito em uma pasta e escolha Compartilhar na rede.') });
 }
 function remove(sel) {
-  const what = sel.length === 1 ? sel[0].name : count(sel.length);
-  confirmar(`Excluir ${what}?`, `${sel.some((e) => e.type === 'dir' && !e.link) ? 'As pastas serão excluídas com tudo o que há dentro. ' : ''}Não há lixeira: a exclusão é definitiva.`, 'Excluir', async () => { quiet(await post('files/delete' + q({}), { paths: sel.map((e) => join(cur, e.name)) }), 'Excluído'); picked.clear(); });
+  const what = sel.length === 1 ? sel[0].name : count(sel.length), forever = check('Excluir de vez, sem passar pela lixeira', false);
+  const text = h('p', {}), draw = () => { text.textContent = forever.input.checked ? 'O espaço no disco é liberado na hora, e não dá para voltar atrás.' : `${sel.length === 1 ? 'O item vai' : 'Os itens vão'} para a lixeira, de onde você pode restaurar.`; };
+  forever.input.addEventListener('change', draw); draw();
+  modal({ title: `Excluir ${what}?`, action: 'Excluir', danger: true, body: h('div', { class: 'stack' }, text, forever.el), onsubmit: async () => {
+    const f = forever.input.checked;
+    quiet(await post('files/delete' + q({}), { paths: sel.map((e) => join(cur, e.name)), forever: f }), f ? 'Excluído de vez' : 'Enviado para a lixeira'); picked.clear();
+  } });
+}
+const isZip = (e) => e.type === 'file' && /\.zip$/i.test(e.name);
+async function unzip(path) {
+  try { quiet(await post('files/unzip' + q({}), { path }), 'ZIP extraído na mesma pasta'); } catch (x) { toast(x.message); }
 }
 // Espera um pouco antes de abrir a janela de progresso, que só atrapalha nas
 // tarefas rápidas.
@@ -349,6 +376,94 @@ async function paste(dest = cur) {
 function ask(names, fn, skip) {
   const s = field('O que fazer?', { tag: 'select', options: [['rename', 'Manter os dois (o novo ganha um número)'], ['replace', 'Substituir (pastas são unidas)'], ...(skip ? [['skip', 'Pular os que já existem']] : [])] });
   modal({ title: names.length === 1 ? 'Já existe um item com esse nome' : `${names.length} itens já existem aqui`, action: 'Continuar', body: h('div', { class: 'stack' }, h('p', { class: 'wrap' }, names.slice(0, 8).join(', ') + (names.length > 8 ? ` e mais ${names.length - 8}` : '')), s.el), onsubmit: () => fn(s.input.value) });
+}
+
+// ---- lixeira ----
+const trashed = new Set();
+async function trashPage() {
+  cur = null;
+  let r, fail = ''; try { r = await get('files/trash' + q({})); } catch (e) { r = { items: [], bytes: 0 }; fail = e.message; }
+  const items = r.items.sort((a, b) => b.at - a.at || a.name.localeCompare(b.name, 'pt-BR')), have = new Set(items.map((e) => e.file));
+  for (const p of trashed) if (!have.has(p)) trashed.delete(p);
+  const box = h('div', { class: 'stack filebox' }), sel = () => items.filter((e) => trashed.has(e.file));
+  const run = async (url, body, ok) => { try { quiet(await post('files/trash/' + url + q({}), body), ok); trashed.clear(); } catch (x) { toast(x.message); } };
+  const back = (l) => run('restore', { paths: l.map((e) => e.file) }, 'Restaurado');
+  const purge = (l) => confirmar(`Excluir ${l.length === 1 ? l[0].name : count(l.length)} de vez?`, 'Não dá para voltar atrás.', 'Excluir de vez', () => run('purge', { paths: l.map((e) => e.file) }, 'Excluído de vez'));
+  const empty = () => confirmar('Esvaziar a lixeira?', `${items.length === 1 ? 'O item que está nela será excluído' : `Os ${items.length} itens que estão nela serão excluídos`} de vez. Não dá para voltar atrás.`, 'Esvaziar', () => run('purge', { all: true }, 'Lixeira vazia'));
+  const menu = (e) => { const l = trashed.has(e.file) ? sel() : [e]; return [['restart', l.length > 1 ? `Restaurar ${count(l.length)}` : 'Restaurar', () => back(l), { disabled: l.some((x) => !x.path) }], null, ['trash', 'Excluir de vez', () => purge(l), { danger: true }]]; };
+  const draw = () => {
+    if (!items.length) { box.replaceChildren(h('div', { class: 'card empty muted' }, fail || 'A lixeira está vazia.')); return; }
+    const s = sel(), pick = (e, on) => { if (on) trashed.add(e.file); else trashed.delete(e.file); draw(); };
+    const every = h('input', { type: 'checkbox', 'aria-label': 'Selecionar tudo', onchange: (e) => { items.forEach((x) => (e.target.checked ? trashed.add(x.file) : trashed.delete(x.file))); draw(); } });
+    every.checked = s.length === items.length; every.indeterminate = s.length > 0 && !every.checked;
+    box.replaceChildren(h('div', { class: 'filebar card row' }, s.length ? [h('b', {}, count(s.length)), btn([icon('restart'), 'Restaurar'], () => back(s), 'flat'), btn([icon('trash'), 'Excluir de vez'], () => purge(s), 'flat danger'), h('span', { class: 'grow' }), btn('Limpar seleção', () => { trashed.clear(); draw(); }, 'flat')]
+      : h('span', { class: 'muted' }, `${count(items.length)}, ocupando ${r.partial ? 'mais de ' : ''}${size(r.bytes)}. O espaço só é liberado quando você exclui de vez.`)),
+    h('div', { class: 'card filelist trashlist' }, h('div', { class: 'fr fh' }, every, h('span'), h('span', {}, 'Nome e lugar de origem'), h('span', { class: 'fs' }, 'Tamanho'), h('span', { class: 'fm' }, 'Excluído em'), h('span')),
+      items.map((e) => {
+        const c = h('input', { type: 'checkbox', 'aria-label': 'Selecionar ' + e.name, onchange: (ev) => pick(e, ev.target.checked) }); c.checked = trashed.has(e.file);
+        const row = h('div', { class: 'fr' + (c.checked ? ' on' : ''), oncontextmenu: (ev) => menuAt(ev, menu(e), row) }, c, look(e),
+          h('button', { type: 'button', class: 'fname', title: e.path, onclick: () => pick(e, !trashed.has(e.file)) }, h('span', { class: 'cut' }, e.name), h('span', { class: 'cut small muted' }, e.path ? parent(e.path) : 'origem desconhecida')),
+          h('span', { class: 'fs num' }, size(e.size)), h('span', { class: 'fm num' }, e.at ? date(e.at) : ''), iconBtn('more', 'Opções de ' + e.name, (ev) => menuAt(ev, menu(e), row), 'fmore'));
+        return row;
+      })));
+  };
+  draw();
+  return [head('Lixeira', admin ? 'Itens excluídos no modo administrador' : 'Só você vê os itens que excluiu', btn('Esvaziar lixeira', empty, 'danger', { disabled: !items.length })), adminNote(),
+    h('div', { class: 'files' }, sidebar('?lixeira'), box)];
+}
+const look = (e) => { const [ic, color] = LOOK(kindOf(e)); return h('span', { class: 'fi', style: { color } }, icon(ic)); };
+
+// ---- busca ----
+let hunt = null; // a última busca fica guardada para o botão Voltar do navegador
+addEventListener('hashchange', () => { if (hunt && !hunt.done && location.hash !== hunt.hash) hunt.stop(); });
+function startHunt(key, path, text, here) {
+  const ctl = new AbortController(), s = { key, hash: location.hash, items: [], seen: 0, denied: 0, done: false, stopped: false, error: '', draw: () => {} };
+  s.stop = () => { s.stopped = s.done = true; ctl.abort(); s.draw(); };
+  (async () => {
+    try {
+      const r = await fetch('/api/files/search' + q({ q: text, ...(here && { path }), ...(hidden && { hidden: 1 }) }), { headers: { Authorization: 'Bearer ' + getToken() }, signal: ctl.signal });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro ' + r.status);
+      const rd = r.body.pipeThrough(new TextDecoderStream()).getReader(); let rest = '';
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        const lines = (rest + value).split('\n'); rest = lines.pop(); let fresh = false;
+        for (const l of lines) { const v = JSON.parse(l); if (v.path) { s.items.push(v); fresh = true; } else Object.assign(s, v); }
+        s.draw(fresh);
+      }
+      if (!s.done) throw new Error('a busca foi interrompida');
+    } catch (e) { if (!s.stopped) s.error = e.message; }
+    s.done = true; s.draw(true);
+  })();
+  return s;
+}
+function searchPage(path, text, here) {
+  cur = null;
+  const key = JSON.stringify([getToken(), admin, hidden, path, text, here]);
+  if (hunt?.key !== key) { if (hunt && !hunt.done) hunt.stop(); hunt = startHunt(key, path, text, here); }
+  const s = hunt, input = h('input', { type: 'search', value: text, 'aria-label': 'O que procurar', required: true }), status = h('p', { class: 'muted grow', role: 'status' }), list = h('div');
+  const go = (h2) => { const t = input.value.trim(); if (!t) return; const to = searchURL(path, t, h2); if (to === location.hash) { hunt.stop(); hunt = null; refresh(); } else location.hash = to; };
+  const stop = btn('Parar', () => s.stop(), 'chip'), again = btn('Buscar de novo', () => { hunt = null; refresh(); }, 'chip');
+  const show = check('Incluir ocultos', hidden); show.input.addEventListener('change', () => { hidden = show.input.checked; refresh(); });
+  const n = (v) => v.toLocaleString('pt-BR'), menu = (e) => [[e.type === 'dir' ? 'folder' : 'file', 'Abrir', () => openEntry(e)], ['folder', 'Mostrar na pasta', () => { reveal = e.path; open(parent(e.path)); }], ['download', 'Baixar', () => download([e.path])], !e.link && ['info', 'Propriedades', () => props(e.path)]];
+  s.draw = (fresh = true) => {
+    const got = s.items.length === 1 ? '1 resultado' : `${n(s.items.length)} resultados`;
+    status.textContent = !s.done ? `Procurando… ${got} em ${n(s.seen)} itens` : s.error ? 'Não deu certo: ' + s.error : s.stopped ? `Busca interrompida, com ${got}.` : (s.more ? `Mostrando os primeiros ${n(s.items.length)}. Digite mais palavras para achar o que falta.` : `${got}.`) + (s.denied ? ` ${s.denied === 1 ? '1 pasta ficou' : n(s.denied) + ' pastas ficaram'} de fora: seu usuário não pode abrir.` : '');
+    stop.hidden = s.done; again.hidden = !s.done;
+    if (!fresh) return;
+    for (const e of s.items.slice(list.firstChild?.childElementCount || 0)) {
+      if (!list.firstChild) list.append(h('div', { class: 'card filelist foundlist' }));
+      const row = h('div', { class: 'fr', oncontextmenu: (ev) => menuAt(ev, menu(e), row) }, look(e), h('button', { type: 'button', class: 'fname', title: e.path, onclick: () => openEntry(e) }, h('span', { class: 'cut' }, e.name), h('span', { class: 'cut small muted' }, parent(e.path))),
+        h('span', { class: 'fs num' }, e.type === 'dir' ? '' : size(e.size)), h('span', { class: 'fm num' }, date(e.mtime)), iconBtn('more', 'Opções de ' + e.name, (ev) => menuAt(ev, menu(e), row), 'fmore'));
+      list.firstChild.append(row);
+    }
+    if (s.done && !s.items.length && !s.error) list.replaceChildren(h('div', { class: 'card empty muted' }, 'Nenhum arquivo ou pasta com esse nome.'));
+  };
+  s.draw();
+  const scope = (label, h2) => { const b = btn(label, () => go(h2), 'chip'); b.setAttribute('aria-pressed', String(here === h2)); return b; };
+  return [head('Buscar arquivos'), adminNote(), h('div', { class: 'files' }, sidebar(null), h('div', { class: 'stack filebox' },
+    h('form', { class: 'row searchform', onsubmit: (e) => { e.preventDefault(); go(here); } }, iconBtn('up', 'Voltar para a pasta', () => open(path)), h('div', { class: 'grow' }, input), h('button', { class: 'btn main' }, icon('search'), 'Buscar')),
+    h('div', { class: 'row' }, scope('Todas as pastas', false), path !== '/' && scope(`Só em ${path.split('/').pop()}`, true), h('span', { class: 'grow' }), show.el),
+    h('div', { class: 'row' }, status, stop, again), list))];
 }
 
 // ---- enviar ----

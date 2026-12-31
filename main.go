@@ -265,6 +265,11 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/files/chmod", anyUser, s.files.change("chmod"))
 	priv("POST /api/files/transfer", anyUser, s.files.transfer)
 	priv("POST /api/files/delete", anyUser, s.files.remove)
+	priv("GET /api/files/trash", anyUser, s.files.trash)
+	priv("POST /api/files/trash/restore", anyUser, s.files.trashJob("trash-restore", "Restaurar da lixeira"))
+	priv("POST /api/files/trash/purge", anyUser, s.files.trashJob("trash-purge", "Excluir de vez"))
+	guard("GET /api/files/search", anyUser, s.files.search)
+	priv("POST /api/files/unzip", anyUser, s.files.unzip)
 	priv("POST /api/files/ticket", anyUser, s.files.ticket)
 	guard("PUT /api/files/content", anyUser, s.files.upload)
 	// Links, imagens e vídeos não enviam o token: aqui vale o ticket, que só
