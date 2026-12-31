@@ -37,6 +37,7 @@ type server struct {
 	files     *files
 	ports     *ports
 	shares    *shares
+	accounts  *accounts
 }
 
 func env(key, def string) string {
@@ -97,6 +98,7 @@ func main() {
 	s.files = newFiles(s.auth.user, s.jobs)
 	s.shares = newShares(dataDir, s.files, s.jobs)
 	s.storage.release = s.shares.release
+	s.accounts = &accounts{auth: s.auth, docker: s.docker}
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
@@ -270,6 +272,11 @@ func (s *server) routes() http.Handler {
 	// Links, imagens e vídeos não enviam o token: aqui vale o ticket, que só
 	// quem tem sessão consegue e que confere a sessão de novo a cada uso.
 	mux.HandleFunc("GET /api/files/raw/{ticket}/{name}", s.files.raw)
+
+	priv("POST /api/password", anyUser, s.accounts.change)
+	priv("GET /api/users", adminUser, s.accounts.list)
+	priv("POST /api/users", adminUser, s.accounts.create)
+	priv("POST /api/users/{name}/password", adminUser, s.accounts.reset)
 
 	priv("GET /api/shares", adminUser, s.shares.list)
 	priv("GET /api/shares/options", adminUser, s.shares.options)

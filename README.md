@@ -35,7 +35,7 @@ Para atualizar, repita os passos com a versão nova; a porta que você já usa n
 
 | Para | Comando |
 | --- | --- |
-| Trocar ou redefinir uma senha | `sudo passwd USUARIO` |
+| Trocar ou redefinir uma senha sem o painel | `sudo passwd USUARIO` |
 | Dar acesso só ao Docker | `sudo usermod -aG docker USUARIO` |
 | Tornar administrador | `sudo usermod -aG sudo USUARIO` |
 | Ver o registro do painel | `sudo journalctl -u painel-linux` |
@@ -80,6 +80,9 @@ nele o que já pode no servidor.
 
 Todas têm o terminal, com as permissões da própria conta. Uma mudança de grupo,
 de `sudo` ou de senha vale na hora, e trocar a senha desconecta as sessões abertas.
+Em **Ajustes**, cada pessoa troca a própria senha, informando a atual, e quem é
+administrador cria usuários e troca a senha dos outros. As contas são criadas no
+próprio Linux, com pasta em `/home`. Contas do sistema e o root não aparecem ali.
 Contas sem senha, bloqueadas, vencidas ou com shell `nologin` não entram.
 O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do painel.
 
