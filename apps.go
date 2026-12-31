@@ -24,7 +24,8 @@ type apps struct {
 	mu     sync.Mutex
 	busy   map[string]bool
 
-	panelPort func() int // porta do próprio painel
+	panelPort func() int        // porta do próprio painel
+	changed   func(name string) // avisa que a versão em uso pode ter mudado
 }
 
 type appMeta struct {
@@ -82,6 +83,17 @@ func (a *apps) unlock(name string) {
 
 func (a *apps) compose(j *job, name string, args ...string) error {
 	return j.run("docker", append([]string{"compose", "-p", name, "-f", a.path(name, "docker-compose.yml")}, args...)...)
+}
+
+// names lista os aplicativos instalados.
+func (a *apps) names() (out []string, err error) {
+	entries, err := os.ReadDir(a.dir)
+	for _, e := range entries {
+		if e.IsDir() && reApp.MatchString(e.Name()) && a.exists(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out, err
 }
 
 func (a *apps) list(*http.Request) (any, error) {
@@ -267,7 +279,11 @@ func (a *apps) edit(r *http.Request) (any, error) {
 	}
 	return a.jobs.start("Aplicar alterações em "+name, func(j *job) error {
 		defer a.unlock(name)
-		return a.compose(j, name, "up", "-d", "--remove-orphans")
+		if err := a.compose(j, name, "up", "-d", "--remove-orphans"); err != nil {
+			return err
+		}
+		a.changed(name)
+		return nil
 	}), nil
 }
 
@@ -298,6 +314,9 @@ func (a *apps) action(r *http.Request) (any, error) {
 			if err := a.compose(j, name, s...); err != nil {
 				return err
 			}
+		}
+		if len(steps) > 1 { // atualização
+			a.changed(name)
 		}
 		return nil
 	}), nil

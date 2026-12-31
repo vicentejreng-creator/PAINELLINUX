@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,22 @@ func (js *jobs) start(title string, fn func(*job) error) map[string]string {
 		}
 	}()
 	return map[string]string{"job": j.id}
+}
+
+// running lista os títulos das tarefas em andamento.
+func (js *jobs) running() []string {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	out := []string{}
+	for _, j := range js.m {
+		j.mu.Lock()
+		if j.state == "running" {
+			out = append(out, j.title)
+		}
+		j.mu.Unlock()
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (js *jobs) get(r *http.Request) (any, error) {

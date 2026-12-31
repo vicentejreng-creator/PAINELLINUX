@@ -105,7 +105,9 @@ func testServer(t *testing.T) *server {
 	sock := filepath.Join(t.TempDir(), "docker.sock")
 	d := newDocker(sock)
 	ap := &apps{dir: t.TempDir(), docker: d, panelPort: func() int { return 0 }}
-	return &server{ports: newPorts(a, ap, filepath.Join(t.TempDir(), "conf"), t.TempDir()), auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{}, catalog: newCatalog(filepath.Join(t.TempDir(), "catalog.json"), "off"),
+	up := newUpdates(t.TempDir(), "off", newJobs(), newAppUpdates(ap))
+	pw := newPower(up.jobs, up)
+	return &server{updates: up, power: pw, ports: newPorts(a, ap, filepath.Join(t.TempDir(), "conf"), t.TempDir()), auth: a, docker: d, terminals: newTerminals(), jobs: newJobs(), system: &system{}, catalog: newCatalog(filepath.Join(t.TempDir(), "catalog.json"), "off"),
 		apps: ap, storage: &storage{docker: d, fstab: "/dev/null"}}
 }
 
@@ -192,6 +194,10 @@ func TestPermissions(t *testing.T) {
 		{"POST /api/storage/mount", true, false, false},
 		{"POST /api/storage/format", true, false, false},
 		{"GET /api/storage/sda/smart", true, false, false},
+		{"GET /api/power", true, false, false},
+		{"POST /api/power", true, false, false},
+		{"GET /api/updates", true, false, false},
+		{"POST /api/updates/apps", true, true, false},
 	} {
 		for name, want := range map[string]bool{"chefe": c.chefe, "dock": c.dock, "comum": c.comum} {
 			tok, err := login(s.auth, name, "certa")
