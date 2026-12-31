@@ -274,13 +274,16 @@ func netRun(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-type loginError struct{ httpError }
+// loginError é uma recusa de usuário ou senha: insistir não adianta.
+type loginError struct{ *httpError }
+
+func (e *loginError) Unwrap() error { return e.httpError }
 
 func refused(user string) error {
 	if user == "" {
-		return &loginError{httpError{403, "o outro computador não aceita entrar sem senha; informe um usuário e uma senha dele"}}
+		return &loginError{&httpError{403, "o outro computador não aceita entrar sem senha; informe um usuário e uma senha dele"}}
 	}
-	return &loginError{httpError{403, "o outro computador recusou o usuário ou a senha, ou esta conta não pode abrir a pasta. No Windows, use a senha da conta, e não o PIN"}}
+	return &loginError{&httpError{403, "o outro computador recusou o usuário ou a senha, ou esta conta não pode abrir a pasta. No Windows, use a senha da conta, e não o PIN"}}
 }
 
 var reMountError = regexp.MustCompile(`mount error\(([0-9]+)\)`)
@@ -295,11 +298,14 @@ func mountError(c netConf, out string, err error) error {
 	case e == syscall.EACCES, e == syscall.EPERM:
 		return refused(c.User)
 	case e == syscall.EKEYEXPIRED, e == syscall.EKEYREVOKED, e == syscall.ENOKEY:
-		return &loginError{httpError{403, "a senha desta conta venceu ou a conta está bloqueada no outro computador"}}
+		return &loginError{&httpError{403, "a senha desta conta venceu ou a conta está bloqueada no outro computador"}}
 	case e == syscall.ENOENT, e == syscall.ENXIO, e == syscall.ENOTDIR:
 		return &httpError{404, "não encontrei a pasta " + c.address() + " em " + c.Host}
 	case e == syscall.EOPNOTSUPP:
 		return &httpError{502, c.Host + " só oferece o SMB 1, um compartilhamento antigo e inseguro que o painel não usa. Ligue o SMB 2 ou 3 nas configurações dele"}
+	case e == syscall.ELIBACC:
+		// Sem ele daria para montar, mas os nomes com acento ficariam errados.
+		return &httpError{500, "o Linux deste servidor não tem o módulo nls_utf8, que cuida dos acentos nos nomes. Em Ubuntu de máquina virtual, instale o pacote linux-modules-extra-$(uname -r)"}
 	case e == syscall.ENODEV:
 		return &httpError{500, "o Linux deste servidor não tem suporte a unidades de rede (cifs)"}
 	case e != 0 && netDown(e), errors.Is(err, syscall.ETIMEDOUT):
@@ -390,6 +396,8 @@ func (n *network) writeSecret(file string, b []byte) error {
 
 // ---- montar ----
 
+func isCifs(fstype uint32) bool { return fstype == 0xff534d42 || fstype == 0xfe534d42 }
+
 // cifsAt diz se há uma unidade de rede montada na pasta.
 func cifsAt(mounts, dir string) bool {
 	for l := range strings.Lines(mounts) {
@@ -450,7 +458,8 @@ func (n *network) connect(u *netUnit) (err error) {
 	if err := os.MkdirAll(c.dir(), 0o755); err != nil {
 		return err
 	}
-	if out, err := netRun("mount", "-t", "cifs", "-o", c.options(ip, n.secret(c.ID), uid, gid), c.source(), c.dir()); err != nil {
+	out, err := netRun("mount", "-t", "cifs", "-o", c.options(ip, n.secret(c.ID), uid, gid), c.source(), c.dir())
+	if err != nil {
 		_ = os.Remove(c.dir())
 		return mountError(c, out, err)
 	}
@@ -544,9 +553,10 @@ func (n *network) check(u *netUnit) {
 		return
 	}
 	// Pergunta antes pela rede: tocar na pasta de um computador desligado demora.
-	_, err := reach(c.Host)
+	ip, err := reach(c.Host)
 	alive := err == nil
 	if err == nil {
+		n.set(u, func(s *netState) { s.ip = ip })
 		if err = n.measure(u); err != nil {
 			err = fmt.Errorf("a unidade não está respondendo: %w", err)
 		}
@@ -607,13 +617,29 @@ func (n *network) dirs() (out []fstabLine) {
 	return
 }
 
-// down lista as pastas que travariam quem as abrisse agora.
+// down lista as pastas que travariam quem as abrisse agora. A verificação de rotina
+// demora a notar um computador que acabou de sair, então pergunta de novo a cada um.
 func (n *network) down() (out []string) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, u := range n.list() {
-		if n.state(u).State == "off" {
-			out = append(out, n.conf(u).dir())
+		c, st := n.conf(u), n.state(u)
+		if st.State == "" || st.State == "on" && st.ip == "" {
+			continue
 		}
+		wg.Go(func() {
+			if st.State == "on" {
+				if d, err := net.DialTimeout("tcp", net.JoinHostPort(st.ip, "445"), 1500*time.Millisecond); err == nil {
+					d.Close()
+					return
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			out = append(out, c.dir())
+		})
 	}
+	wg.Wait()
 	return
 }
 

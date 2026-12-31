@@ -68,7 +68,7 @@ func TestMountError(t *testing.T) {
 	if err := mountError(c, "mount error(13): Permission denied", errors.New("x")); !errors.As(err, &le) {
 		t.Error("senha recusada precisa parar as tentativas:", err)
 	}
-	for code, part := range map[string]string{"2": "não encontrei", "95": "SMB 1", "112": "parou de responder"} {
+	for code, part := range map[string]string{"2": "não encontrei", "95": "SMB 1", "79": "nls_utf8", "112": "parou de responder"} {
 		if err := mountError(c, "mount error("+code+"): x", errors.New("x")); errors.As(err, &le) || !strings.Contains(err.Error(), part) {
 			t.Error(code, err)
 		}

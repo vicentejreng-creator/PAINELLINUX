@@ -22,15 +22,16 @@ import (
 // bkOut grava no servidor o que sai de uma versão. Tudo passa por os.Root, para
 // que um link criado por outro usuário não desvie a gravação, feita como root.
 type bkOut struct {
-	ctx   context.Context
-	set   *bkSet
-	v     *bkVersion
-	idx   int
-	names bool // acha o dono pelo nome, e não só pelo número
-	logf  func(string, ...any)
-	prog  *bkProgress
-	ids   map[string]uint32
-	bad   int
+	ctx    context.Context
+	set    *bkSet
+	v      *bkVersion
+	idx    int
+	names  bool // acha o dono pelo nome, e não só pelo número
+	logf   func(string, ...any)
+	prog   *bkProgress
+	ids    map[string]uint32
+	bad    int
+	direct int // veja netWrite
 }
 
 // pick percorre o que está em sel ("." é tudo) dentro de uma raiz. O caminho
@@ -124,6 +125,7 @@ func (o *bkOut) tree(w *os.Root, sel, base string) error {
 		e    *bkEntry
 	}
 	var dirs []made
+	o.direct = netWrite(w)
 	err := o.pick(sel, func(rel string, e *bkEntry) error {
 		if err := o.ctx.Err(); err != nil {
 			return err
@@ -205,7 +207,7 @@ func (o *bkOut) file(w *os.Root, name string, e *bkEntry) error {
 		}
 		_ = w.Remove(tmp)
 		var err error
-		f, err = w.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		f, err = w.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|o.direct, 0o600)
 		return countWriter{f, o.prog}, err
 	})
 	if err != nil {

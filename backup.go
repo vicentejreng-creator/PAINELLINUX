@@ -906,7 +906,7 @@ func (b *backup) run(ctx context.Context, j *job, c bkConfig) (v *bkVersion, err
 			_ = set.recover()
 		}
 	}()
-	if f, err := set.root.Create("LEIA-ME.txt"); err == nil {
+	if f, err := set.create("LEIA-ME.txt"); err == nil {
 		_, _ = f.WriteString(bkReadme)
 		f.Close()
 	}

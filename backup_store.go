@@ -134,9 +134,31 @@ type bkProgress struct{ files, bytes, total atomic.Int64 }
 // bkSet é a pasta de um servidor dentro do disco de backup. Tudo passa por
 // os.Root: um link plantado no disco não leva o painel, que é root, para fora.
 type bkSet struct {
-	root *os.Root
-	fold bool // o disco não diferencia maiúsculas de minúsculas
-	fat  bool // FAT32: arquivos de até 4 GB
+	root   *os.Root
+	fold   bool // o disco não diferencia maiúsculas de minúsculas
+	fat    bool // FAT32: arquivos de até 4 GB
+	direct int  // opção extra ao abrir para gravar; veja netWrite
+}
+
+// netWrite devolve a opção para gravar em uma unidade de rede sem passar pela
+// memória (O_DIRECT). Ao iniciar qualquer programa, o Linux espera ir para a rede o
+// que está na memória dos arquivos abertos: se o outro computador sumisse no meio da
+// cópia, o painel inteiro ficaria parado, e não só o backup.
+func netWrite(r *os.Root) int {
+	f, err := r.Open(".")
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var st syscall.Statfs_t
+	if syscall.Fstatfs(int(f.Fd()), &st) == nil && isCifs(uint32(st.Type)) {
+		return syscall.O_DIRECT
+	}
+	return 0
+}
+
+func (s *bkSet) create(name string) (*os.File, error) {
+	return s.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC|s.direct, 0o600)
 }
 
 func openSet(disk *os.Root, name string, create bool) (*bkSet, error) {
@@ -153,13 +175,13 @@ func openSet(disk *os.Root, name string, create bool) (*bkSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &bkSet{root: r}, nil
+	return &bkSet{root: r, direct: netWrite(r)}, nil
 }
 
 // probe descobre as limitações do disco, antes de gravar.
 func (s *bkSet) probe() error {
 	const upper, lower = "Teste-ABC.tmp", "teste-abc.tmp"
-	f, err := s.root.Create(upper)
+	f, err := s.create(upper)
 	if err != nil {
 		return err
 	}
@@ -500,7 +522,7 @@ type listWriter struct {
 }
 
 func (r *bkRun) newList(i int) (*listWriter, error) {
-	f, err := r.set.root.Create(listName(r.id, i))
+	f, err := r.set.create(listName(r.id, i))
 	if err != nil {
 		return nil, onDisk(err)
 	}
@@ -911,7 +933,7 @@ func openSame(d *os.Root, name string, st fs.FileInfo) (*os.File, error) {
 
 // pull copia para um arquivo temporário no disco de backup.
 func (r *bkRun) pull(src io.Reader) (n int64, sum []byte, err error) {
-	dst, err := r.set.root.OpenFile(bkTmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	dst, err := r.set.create(bkTmp)
 	if err != nil {
 		return 0, nil, onDisk(err)
 	}
@@ -1007,7 +1029,7 @@ func (r *bkRun) finish() error {
 		return onDisk(err)
 	}
 	tmp := path.Join(bkVers, r.id, "versao.tmp")
-	f, err := r.set.root.Create(tmp)
+	f, err := r.set.create(tmp)
 	if err != nil {
 		return onDisk(err)
 	}
@@ -1245,7 +1267,7 @@ func (s *bkSet) extract(ctx context.Context, id string, root bkRoot, e *bkEntry,
 			return err
 		}
 		h := sha256.New()
-		_, err = io.Copy(io.MultiWriter(w, h), ctxReader{ctx, f})
+		_, err = io.CopyBuffer(io.MultiWriter(w, h), ctxReader{ctx, f}, make([]byte, min(1<<20, max(e.Size, 512))))
 		f.Close()
 		if err != nil {
 			return err

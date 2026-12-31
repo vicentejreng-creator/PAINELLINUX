@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,7 +88,7 @@ func (f *files) call(ctx context.Context, u *linuxUser, q fileReq, body io.Reade
 		return nil, nil, err
 	}
 	defer conn.Close()
-	if f.down != nil {
+	if f.down != nil && slices.Contains([]string{"places", "search", "trash-list", "trash-restore", "trash-purge"}, q.Op) {
 		q.Down = f.down()
 	}
 	line, _ := json.Marshal(q)
