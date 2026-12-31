@@ -132,9 +132,17 @@ func (s *storage) powerOff(out, disks []*blk) error {
 		_, dev := d.usb()
 		shared := dev == "" || slices.ContainsFunc(disks, func(x *blk) bool { _, o := x.usb(); return o == dev && !leaving(x) })
 		if !shared {
-			if _, err := command("udisksctl", "power-off", "--no-user-interaction", "-b", d.Path); err == nil {
-				continue
+			// Sem o udisksctl: ele reconhece os discos pelo número de série e, com
+			// números repetidos, poderia desligar o HD vizinho.
+			for _, x := range out {
+				if _, o := x.usb(); o == dev {
+					if err := detach(x.Name); err != nil {
+						return fmt.Errorf("os volumes foram desmontados, mas não consegui desligar %s: %w", x.Name, err)
+					}
+				}
 			}
+			_ = os.WriteFile(dev+"/remove", []byte("1"), 0o200) // corta a conexão USB; os HDs já pararam
+			continue
 		}
 		if err := detach(d.Name); err != nil {
 			return fmt.Errorf("os volumes foram desmontados, mas não consegui desligar %s: %w", d.Name, err)
