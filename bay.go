@@ -298,16 +298,20 @@ func pathExists(p string) bool {
 // monta o que está no fstab na partida do servidor: uma baia ligada depois, ou
 // que demora a acordar os HDs, ficaria sem montar.
 func (s *storage) follow() {
-	last, tries := "", 0
+	last, left := "", 0
 	for {
-		// Consultar o kernel custa pouco; o resto só roda quando algo mudou.
-		sig := attachSignature()
-		if sig != last || tries > 0 {
+		// Consultar o kernel custa pouco; o resto só roda quando algo mudou. O
+		// estado é lido antes de conferir: um HD que chega enquanto outro é
+		// montado muda o próximo estado e não passa despercebido.
+		if sig := attachSignature(); sig != last {
+			last, left = sig, 5
+		}
+		if left > 0 {
+			// O disco aparece no kernel antes de o udev descobrir o que há nele.
+			_, _ = command("udevadm", "settle", "--timeout=10")
 			if again, ran := s.settle(); ran {
-				if last = attachSignature(); again && tries < 5 {
-					tries++
-				} else {
-					tries = 0
+				if left--; !again {
+					left = min(left, 1) // confere mais uma vez e para
 				}
 			}
 		}
