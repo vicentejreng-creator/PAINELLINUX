@@ -1,6 +1,7 @@
 import { terminalView, closeTerminal } from './terminal.js';
 import { dashboard } from './dashboard.js';
 import { filesPage } from './files.js';
+import { usersCard, changeOwn } from './users.js';
 
 // Toda a tela é montada com nós do DOM (nunca innerHTML), porque nomes de
 // containers, discos e logs podem conter qualquer texto.
@@ -459,12 +460,13 @@ async function arrive() {
   } catch (e) { toast(e.message); }
 }
 async function settings() {
-  const [sys, st, port] = await Promise.all([get('system'), get('status'), get('port')]);
+  const own = () => changeOwn(me.user, setToken);
+  const [sys, st, port, users] = await Promise.all([get('system'), get('status'), get('port'), me.admin && usersCard(own)]);
   const can = me.admin ? 'administrador: tudo no painel' : me.docker ? 'Docker e aplicativos; discos só para consulta' : 'consulta do sistema e dos discos';
   const line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
   const theme = field('Aparência', { tag: 'select', options: [['dark', 'Fundo escuro'], ['light', 'Fundo claro'], ['auto', 'Igual ao do aparelho']], value: painelTema.get(), onchange: (e) => painelTema.set(e.target.value) }, 'Vale só para este navegador.');
-  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card' }, theme.el), h('div', { class: 'card list' }, line('Usuário', me.user), line('Permissões', can)),
-    h('p', { class: 'small muted' }, 'A conta, a senha e as permissões são as do Linux. Para trocar a senha, use o comando ', h('code', {}, 'passwd'), ' no terminal.'),
+  return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card' }, theme.el), h('div', { class: 'card list' }, line('Usuário', me.user), line('Permissões', can), line('Senha', btn('Trocar a minha senha', own, 'slim'))),
+    h('p', { class: 'small muted' }, 'A conta, a senha e as permissões são as do Linux.'), users,
     h('div', { class: 'card list' }, h('div', { class: 'item' }, h('span', { class: 'muted' }, 'Porta de acesso'), h('div', { class: 'row' }, h('span', { class: 'num' }, port.port), me.admin && btn('Mudar', () => changePort(port), 'slim')))),
     port.saved !== port.port && h('p', { class: 'note warn' }, `A porta escolhida, ${port.saved}, estava ocupada por outro programa quando o painel iniciou. Por isso ele abriu na ${port.port}.`),
     h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
