@@ -849,14 +849,6 @@ func (s *storage) smart(r *http.Request) (any, error) {
 	if _, err := exec.LookPath("smartctl"); err != nil {
 		return smartView{Message: "Instale o pacote smartmontools para ver a saúde do disco."}, nil
 	}
-	// O código de saída do smartctl é um mapa de bits de avisos; vale o JSON.
-	out, _ := exec.Command("smartctl", "-j", "-H", "-A", d.Path).Output()
-	v := parseSmart(out)
-	if !v.Supported && str(d.Tran) == "usb" {
-		out, _ = exec.Command("smartctl", "-j", "-H", "-A", "-d", "sat", d.Path).Output()
-		if w := parseSmart(out); w.Supported {
-			v = w
-		}
-	}
+	v, _ := readSmart(d, false)
 	return v, nil
 }
