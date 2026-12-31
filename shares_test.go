@@ -51,8 +51,17 @@ func TestSharePaths(t *testing.T) {
 }
 
 func TestShareConf(t *testing.T) {
-	c := shareConf([]share{{"TESTE", "/mnt/usb1/TESTE", []string{"ana", "rui"}, true}, {"Só ler", "/mnt/b", []string{"ana"}, false}})
-	for _, want := range []string{"[TESTE]\n\tpath = /mnt/usb1/TESTE\n\tvalid users = ana rui\n", "read only = no", "[Só ler]\n\tpath = /mnt/b\n", "read only = yes"} {
+	c := shareConf([]share{{Name: "TESTE", Path: "/mnt/usb1/TESTE", Users: []string{"ana", "rui"}, Write: true}, {Name: "Só ler", Path: "/mnt/b", Users: []string{"ana"}}})
+	for _, want := range []string{"[TESTE]\n\tpath = /mnt/usb1/TESTE\n\tguest ok = no\n\tvalid users = ana rui\n", "read only = no", "[Só ler]\n\tpath = /mnt/b\n", "read only = yes"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("falta %q em:\n%s", want, c)
+		}
+	}
+	if strings.Contains(c, "map to guest") || strings.Contains(c, "guest ok = yes") {
+		t.Errorf("convidados liberados sem pasta pública:\n%s", c)
+	}
+	c = shareConf([]share{{Name: "P", Path: "/mnt/p", Public: true, Owner: "ana"}, {Name: "R", Path: "/mnt/r", Users: []string{"ana"}}})
+	for _, want := range []string{"map to guest = Bad User", "[P]\n\tpath = /mnt/p\n\tguest ok = yes\n\tforce user = ana\n", "[R]\n\tpath = /mnt/r\n\tguest ok = no\n\tvalid users = ana\n"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("falta %q em:\n%s", want, c)
 		}

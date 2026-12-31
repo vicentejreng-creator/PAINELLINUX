@@ -2,19 +2,23 @@ package main
 
 import (
 	"crypto/md5"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // shares compartilha pastas na rede local com o Samba. A lista fica com o painel
@@ -36,6 +40,10 @@ type share struct {
 	Path  string   `json:"path"`
 	Users []string `json:"users"`
 	Write bool     `json:"write"`
+	// Public abre a pasta a qualquer pessoa da rede, sem senha. Todas agem como o
+	// dono da pasta (Owner), para o que uma grava as outras também poderem usar.
+	Public bool   `json:"public,omitempty"`
+	Owner  string `json:"owner,omitempty"`
 }
 
 type shareView struct {
@@ -137,14 +145,26 @@ func allowedShare(real string) error {
 func shareConf(list []share) string {
 	var b strings.Builder
 	b.WriteString("# Criado pelo Painel Linux. Não edite: use a tela Arquivos do painel.\n")
+	if hasPublic(list) {
+		// Quem não tem conta aqui entra como convidado. Convidado só abre o que tem
+		// "guest ok"; com senha errada numa conta que existe, continua recusado.
+		b.WriteString("\n[global]\n\tmap to guest = Bad User\n")
+	}
 	for _, x := range list {
 		ro := "yes"
 		if x.Write {
 			ro = "no"
 		}
+		who := "\tguest ok = no\n\tvalid users = " + strings.Join(x.Users, " ") + "\n"
+		if x.Public {
+			who = "\tguest ok = yes\n"
+			if x.Owner != "" {
+				who += "\tforce user = " + x.Owner + "\n"
+			}
+		}
 		// inherit permissions: o que é criado pela rede segue a pasta onde está.
-		fmt.Fprintf(&b, "\n[%s]\n\tpath = %s\n\tvalid users = %s\n\tinvalid users = root\n\tread only = %s\n\tguest ok = no\n\tbrowseable = yes\n\tmap archive = no\n\tinherit permissions = yes\n",
-			x.Name, x.Path, strings.Join(x.Users, " "), ro)
+		fmt.Fprintf(&b, "\n[%s]\n\tpath = %s\n%s\tinvalid users = root\n\tread only = %s\n\tbrowseable = yes\n\tmap archive = no\n\tinherit permissions = yes\n",
+			x.Name, x.Path, who, ro)
 	}
 	return b.String()
 }
@@ -244,6 +264,91 @@ func (s *shares) accounts(r *http.Request, dir string) ([]shareAccount, error) {
 	return out, nil
 }
 
+// ---- pastas públicas ----
+
+func hasPublic(l []share) bool { return slices.ContainsFunc(l, func(x share) bool { return x.Public }) }
+
+// publicUser existe porque o Windows 11 atual recusa acesso sem senha. Nesses
+// computadores a pessoa entra com esta conta, que não abre sessão no servidor e
+// só alcança as pastas públicas.
+const publicUser = "publico"
+
+func (s *shares) publicFile() string { return filepath.Join(filepath.Dir(s.store), "senha-publica") }
+
+func (s *shares) publicPassword() string {
+	b, _ := os.ReadFile(s.publicFile())
+	return strings.TrimSpace(string(b))
+}
+
+func (s *shares) openPublic() error {
+	if s.publicPassword() != "" {
+		return nil
+	}
+	if line, err := quick("", "getent", "passwd", publicUser); err == nil {
+		u, err := parsePasswd(line, publicUser)
+		if err != nil {
+			return err
+		}
+		if b := filepath.Base(u.Shell); b != "nologin" && b != "false" {
+			return nil // é a conta de alguém: fica só o acesso sem senha
+		}
+	} else if _, err := command("useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", publicUser); err != nil {
+		return fmt.Errorf("não consegui criar a conta das pastas públicas: %w", err)
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(1e6))
+	if err != nil {
+		return err
+	}
+	pw := fmt.Sprintf("%06d", n)
+	if _, err := quick(pw+"\n"+pw+"\n", "smbpasswd", "-s", "-a", publicUser); err != nil {
+		return fmt.Errorf("não consegui preparar a conta das pastas públicas: %w", err)
+	}
+	return writeAtomic(s.publicFile(), []byte(pw), 0o600)
+}
+
+// closePublic retira a conta quando não sobra nenhuma pasta pública.
+func (s *shares) closePublic(l []share) {
+	if !hasPublic(l) && s.publicPassword() != "" {
+		_, _ = quick("", "smbpasswd", "-x", publicUser)
+		_ = os.Remove(s.publicFile())
+	}
+}
+
+// publicOwner escolhe com que conta agir numa pasta pública e confere se ela
+// consegue. Pastas do sistema ficam com o convidado comum, sem direitos extras.
+func (s *shares) publicOwner(r *http.Request, dir string, write bool) (string, error) {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return "", fileError(err)
+	}
+	owner, as := "", "nobody"
+	if uid := st.Sys().(*syscall.Stat_t).Uid; uid >= 1000 && uid < 60000 {
+		if u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err == nil && reUser.MatchString(u.Username) {
+			owner, as = u.Username, u.Username
+		}
+	}
+	u, err := lookupLinuxUser(as)
+	if err != nil {
+		return "", err
+	}
+	b, _, err := s.files.call(r.Context(), u, fileReq{Op: "access", Path: dir}, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	var can string
+	if err := json.Unmarshal(b, &can); err != nil {
+		return "", err
+	}
+	if can == "none" || write && can != "write" {
+		what := "ver"
+		if can != "none" {
+			what = "alterar"
+		}
+		return "", bad("as permissões desta pasta não deixam qualquer pessoa %s os arquivos; em Propriedades, libere Ler, Escrever e Entrar para Outros", what)
+	}
+	return owner, nil
+}
+
 // ---- rotas ----
 
 // list e options não esperam a trava: a instalação do Samba a segura por minutos,
@@ -281,7 +386,7 @@ func (s *shares) options(r *http.Request) (any, error) {
 		return nil, err
 	}
 	host, _ := os.Hostname()
-	return map[string]any{"installed": sambaInstalled(), "path": p, "share": cur, "name": suggestName(p), "accounts": acc, "host": host}, nil
+	return map[string]any{"installed": sambaInstalled(), "path": p, "share": cur, "name": suggestName(p), "accounts": acc, "host": host, "publicUser": publicUser, "publicPassword": s.publicPassword()}, nil
 }
 
 func (s *shares) install(*http.Request) (any, error) {
@@ -433,7 +538,9 @@ func (s *shares) save(r *http.Request) (any, error) {
 	if err := checkShareName(in.Name); err != nil {
 		return nil, err
 	}
-	if len(in.Users) == 0 {
+	if in.Public {
+		in.Users, in.Passwords = []string{}, nil
+	} else if len(in.Users) == 0 {
 		return nil, bad("escolha pelo menos um usuário")
 	}
 	if !sambaInstalled() {
@@ -489,13 +596,25 @@ func (s *shares) save(r *http.Request) (any, error) {
 			return nil, fmt.Errorf("não consegui ativar a senha de rede de %s: %w", u, err)
 		}
 	}
-	if err := s.apply(append(next, share{Name: in.Name, Path: p, Users: in.Users, Write: in.Write})); err != nil {
+	x := share{Name: in.Name, Path: p, Users: in.Users, Write: in.Write, Public: in.Public}
+	if x.Public {
+		if x.Owner, err = s.publicOwner(r, p, x.Write); err != nil {
+			return nil, err
+		}
+		if err := s.openPublic(); err != nil {
+			return nil, err
+		}
+	}
+	next = append(next, x)
+	if err := s.apply(next); err != nil {
+		s.closePublic(list)
 		return nil, err
 	}
+	s.closePublic(next)
 	if before != "" { // quem perdeu o acesso não continua com a conexão aberta
 		_, _ = command("smbcontrol", "smbd", "close-share", before)
 	}
-	return map[string]any{"name": in.Name, "firewall": firewallBlocks()}, nil
+	return map[string]any{"name": in.Name, "firewall": firewallBlocks(), "publicUser": publicUser, "publicPassword": s.publicPassword()}, nil
 }
 
 // firewallBlocks avisa quando o ufw está ligado sem liberar o compartilhamento.
@@ -523,6 +642,7 @@ func (s *shares) remove(r *http.Request) (any, error) {
 	if err := s.apply(next); err != nil {
 		return nil, err
 	}
+	s.closePublic(next)
 	_, _ = command("smbcontrol", "smbd", "close-share", name)
 	return nil, nil
 }

@@ -61,7 +61,9 @@ no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
 
 - Cada pessoa entra com o usuário do Linux e uma **senha de rede**, criada ao compartilhar. Ela é separada da senha do Linux: trocar ou bloquear uma não muda a outra. Para retirar a senha de rede de alguém: `sudo smbpasswd -x USUARIO`.
 - As permissões do Linux continuam valendo: quem só pode ler a pasta no servidor também só lê pela rede.
-- Não há acesso sem senha, que o Windows atual bloqueia.
+- Escolha **Somente leitura** para as pessoas verem e copiarem sem alterar nada.
+- Uma **pasta pública** abre para qualquer pessoa da rede, sem senha, e todas agem como o dono da pasta. O Windows 11 atual bloqueia acesso sem senha: nele, use o usuário `publico` e a senha mostrada pelo painel. Essa conta só serve para pastas públicas e some quando a última deixa de ser compartilhada.
+- Enquanto existir uma pasta pública, um Windows sem conta neste servidor entra como convidado, e pode recusar as outras pastas sem pedir a senha. Nesse caso, use **Mapear unidade de rede** com credenciais diferentes.
 - O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
 - Não abra a porta 445 na internet.
 

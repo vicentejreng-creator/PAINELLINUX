@@ -163,7 +163,7 @@ function drawList(box, redraw, fail) {
       const [ic, color] = LOOK(kindOf(e)), c = h('input', { type: 'checkbox', 'aria-label': 'Selecionar ' + e.name, onchange: (ev) => pick(e, ev.target.checked) });
       c.checked = picked.has(e.name);
       const row = h('div', { oncontextmenu: (ev) => menuAt(ev, itemMenu(e, redraw), row), class: 'fr' + (c.checked ? ' on' : '') + (clip?.move && clip.paths.includes(join(cur, e.name)) ? ' cutting' : '') }, c, h('span', { class: 'fi', style: { color } }, icon(ic)),
-        h('button', { type: 'button', class: 'fname cut', title: e.link ? `${e.name} → ${e.link}` : e.name, onclick: () => openEntry(e) }, e.name, e.link && h('span', { class: 'muted small' }, ' (atalho)'), shareOf(join(cur, e.name)) && h('span', { class: 'shared', title: 'Compartilhada na rede' }, icon('share'))),
+        h('button', { type: 'button', class: 'fname cut', title: e.link ? `${e.name} → ${e.link}` : e.name, onclick: () => openEntry(e) }, e.name, e.link && h('span', { class: 'muted small' }, ' (atalho)'), shareOf(join(cur, e.name)) && h('span', { class: 'shared', title: shareOf(join(cur, e.name)).public ? 'Pasta pública na rede' : 'Compartilhada na rede' }, icon('share'))),
         h('span', { class: 'fs num' }, e.type === 'dir' ? '' : size(e.size)), h('span', { class: 'fm num' }, date(e.mtime)), h('span', { class: 'fo cut', title: `${e.owner}:${e.group} ${rwx(e.mode)}` }, e.owner), iconBtn('more', 'Opções de ' + e.name, (ev) => menuAt(ev, itemMenu(e, redraw), row), 'fmore'));
       return row;
     })), all.length > limit && h('div', { class: 'row morefiles' }, btn(`Mostrar mais (${all.length - limit} restantes)`, () => { limit += 1000; redraw(); })));
@@ -251,10 +251,20 @@ async function props(path) {
 let server = location.hostname;
 if (!/^[a-z0-9.-]+$/i.test(server) || server === 'localhost') get('system').then((s) => { server = s.ips?.find((i) => !i.includes(':')) || s.hostname; }, () => {});
 const address = (name) => `\\\\${server}\\${name}`;
-function copyBox(text) {
-  const i = h('input', { readonly: true, value: text, 'aria-label': 'Endereço na rede', onfocus: () => i.select() });
+function copyBox(text, label = 'Endereço') {
+  const i = h('input', { readonly: true, value: text, 'aria-label': label, onfocus: () => i.select() });
   // O painel costuma abrir por http, onde o navegador não oferece navigator.clipboard.
-  return h('div', { class: 'row copybox' }, i, btn([icon('copy'), 'Copiar'], () => { i.focus(); i.select(); toast(document.execCommand('copy') ? 'Endereço copiado' : 'Use Ctrl+C para copiar'); }));
+  return h('div', { class: 'row copybox' }, i, btn([icon('copy'), 'Copiar'], () => { i.focus(); i.select(); toast(document.execCommand('copy') ? label + ' copiado' : 'Use Ctrl+C para copiar'); }));
+}
+// O Windows 11 atual recusa pastas sem senha; o comando guarda nele a conta das
+// pastas públicas, uma vez por computador.
+const publicLogin = (r) => r.publicPassword && h('div', { class: 'stack' }, h('p', {}, `Abre direto em TVs, celulares e em muitos computadores. O Windows 11 atual bloqueia pastas sem senha: se ele recusar, tecle Windows + R nesse computador, cole o comando abaixo e tente de novo. Se ele pedir usuário e senha, use ${r.publicUser} e ${r.publicPassword}.`),
+  copyBox(`cmdkey /add:${server} /user:${r.publicUser} /pass:${r.publicPassword}`, 'Comando'));
+let choices = 0;
+function choice(label, options, value) {
+  const n = 'escolha' + ++choices, inputs = options.map(([v]) => { const i = h('input', { type: 'radio', name: n, value: v }); i.checked = v === value; return i; });
+  return { value: () => inputs.find((i) => i.checked).value, set: (v) => inputs.forEach((i) => { i.checked = i.value === v; }),
+    el: h('div', { class: 'choice', role: 'radiogroup', 'aria-label': label }, h('b', {}, label), h('div', {}, options.map(([, t, sub], i) => h('label', {}, inputs[i], h('span', {}, t, h('small', {}, sub)))))) };
 }
 async function shareDialog(path) {
   let o; try { o = await get('shares/options?' + new URLSearchParams({ path })); } catch (x) { return toast(x.message); }
@@ -264,28 +274,35 @@ async function shareDialog(path) {
     return;
   }
   const s = o.share, name = field('Nome na rede', { required: true, maxlength: 40, value: s?.name || o.name });
-  const mode = field('O que as pessoas podem fazer', { tag: 'select', value: s && !s.write ? 'ro' : 'rw', options: [['rw', 'Ver e alterar os arquivos'], ['ro', 'Só ver e copiar']] });
-  const rows = o.accounts.sort((a, b) => (b.name === account) - (a.name === account)).map((a) => {
+  const who = choice('Quem pode abrir', [['private', 'Só quem eu escolher', 'Cada pessoa entra com usuário e senha.'], ['public', 'Pasta pública', 'Qualquer pessoa da rede, sem usuário e senha.']], s?.public ? 'public' : 'private');
+  const mode = choice('O que podem fazer', [['ro', 'Somente leitura', 'Ver e copiar os arquivos, sem alterar nada.'], ['rw', 'Ver e alterar', 'Também criar, mudar e excluir arquivos.']], s && !s.write ? 'ro' : 'rw');
+  const risk = h('p', { class: 'note warn' }, 'Qualquer pessoa da rede poderá alterar e excluir os arquivos desta pasta.');
+  const syncs = [], rows = o.accounts.sort((a, b) => (b.name === account) - (a.name === account)).map((a) => {
     const c = check(a.name, s ? s.users.includes(a.name) : a.name === account), hint = h('p', { class: 'small muted' });
     const pw = field(a.password ? 'Nova senha de rede (deixe vazio para manter a atual)' : 'Criar senha de rede', { type: 'password', autocomplete: 'new-password', minlength: 5, maxlength: 127 });
     const sync = () => {
-      pw.el.hidden = !c.input.checked; pw.input.disabled = !c.input.checked; pw.input.required = c.input.checked && !a.password;
-      hint.textContent = !c.input.checked ? '' : a.access === 'none' ? 'Pelas permissões do Linux, esta conta não consegue abrir esta pasta.' : a.access === 'read' && mode.input.value === 'rw' ? 'Pelas permissões do Linux, esta conta só consegue ver os arquivos.' : '';
+      const on = c.input.checked && who.value() === 'private';
+      pw.el.hidden = !on; pw.input.disabled = !on; pw.input.required = on && !a.password;
+      hint.textContent = !on ? '' : a.access === 'none' ? 'Pelas permissões do Linux, esta conta não consegue abrir esta pasta.' : a.access === 'read' && mode.value() === 'rw' ? 'Pelas permissões do Linux, esta conta só consegue ver os arquivos.' : '';
       hint.hidden = !hint.textContent;
     };
-    c.input.addEventListener('change', sync); mode.input.addEventListener('change', sync); sync();
+    c.input.addEventListener('change', sync); syncs.push(sync);
     return { a, c, pw, el: h('div', { class: 'who stack' }, c.el, hint, pw.el) };
   });
+  const people = h('div', { class: 'stack' }, h('div', { class: 'stack', role: 'group', 'aria-label': 'Usuários' }, h('b', {}, 'Usuários'), rows.map((r) => r.el), !rows.length && h('p', { class: 'note warn' }, 'Não há usuários comuns neste servidor. Crie um no terminal com: sudo adduser NOME')),
+    h('p', { class: 'small muted' }, 'A senha de rede é a que o Windows vai pedir. Pode ser igual à do Linux, mas são separadas: mudar uma não muda a outra.'));
+  const login = s?.public && publicLogin(o);
+  const draw = () => { const pub = who.value() === 'public'; people.hidden = pub; risk.hidden = !pub || mode.value() !== 'rw'; if (login) login.hidden = !pub; syncs.forEach((f) => f()); };
+  // Uma pasta aberta a todos começa como somente leitura; quem quiser muda.
+  who.el.addEventListener('change', () => { if (who.value() === 'public' && !s?.public) mode.set('ro'); draw(); }); mode.el.addEventListener('change', draw); draw();
   const d = modal({
-    title: s ? 'Compartilhamento de ' + s.name : 'Compartilhar na rede', action: rows.length ? (s ? 'Salvar' : 'Compartilhar') : null, body: h('div', { class: 'stack' }, h('p', { class: 'small muted wrap' }, o.path), s && copyBox(address(s.name)), name.el, mode.el,
-      h('div', { class: 'stack', role: 'group', 'aria-label': 'Quem pode abrir' }, h('b', {}, 'Quem pode abrir'), rows.map((r) => r.el), !rows.length && h('p', { class: 'note warn' }, 'Não há usuários comuns neste servidor. Crie um no terminal com: sudo adduser NOME')),
-      h('p', { class: 'small muted' }, 'A senha de rede é a que o Windows vai pedir. Pode ser igual à do Linux, mas são separadas: mudar uma não muda a outra.'),
+    title: s ? 'Compartilhamento de ' + s.name : 'Compartilhar na rede', action: s ? 'Salvar' : 'Compartilhar', body: h('div', { class: 'stack' }, h('p', { class: 'small muted wrap' }, o.path), s && copyBox(address(s.name)), name.el, who.el, mode.el, risk, people, login,
       s && h('div', {}, btn('Parar de compartilhar', () => { d.close(); stopShare(s); }, 'danger'))),
     onsubmit: async () => {
-      const on = rows.filter((r) => r.c.input.checked);
-      if (!on.length) throw new Error('Escolha pelo menos um usuário.');
-      const r = await post('shares', { path: o.path, name: name.input.value.trim(), write: mode.input.value === 'rw', users: on.map((x) => x.a.name), passwords: Object.fromEntries(on.filter((x) => x.pw.input.value).map((x) => [x.a.name, x.pw.input.value])) });
-      if (s) toast('Compartilhamento salvo'); else shareReady(r, on.map((x) => x.a.name));
+      const pub = who.value() === 'public', on = pub ? [] : rows.filter((r) => r.c.input.checked);
+      if (!pub && !on.length) throw new Error('Escolha pelo menos um usuário.');
+      const r = await post('shares', { path: o.path, name: name.input.value.trim(), write: mode.value() === 'rw', public: pub, users: on.map((x) => x.a.name), passwords: Object.fromEntries(on.filter((x) => x.pw.input.value).map((x) => [x.a.name, x.pw.input.value])) });
+      if (s && (s.public || !pub)) toast('Compartilhamento salvo'); else shareReady(r, pub ? null : on.map((x) => x.a.name));
       if (s && r.firewall) toast('O firewall do servidor pode estar bloqueando o acesso. Libere com: sudo ufw allow Samba');
     },
   });
@@ -293,7 +310,8 @@ async function shareDialog(path) {
 function shareReady(r, users) {
   modal({ title: 'Pasta compartilhada', cancel: 'Fechar', body: h('div', { class: 'stack' }, copyBox(address(r.name)),
     h('p', {}, 'No Windows, abra o Explorador de Arquivos, cole este endereço na barra de cima e tecle Enter.'),
-    h('p', {}, `Quando ele pedir, entre com o usuário ${users.join(' ou ')} e a senha de rede. Marque “Lembrar minhas credenciais” para não digitar de novo.`),
+    users ? h('p', {}, `Quando ele pedir, entre com o usuário ${users.join(' ou ')} e a senha de rede. Marque “Lembrar minhas credenciais” para não digitar de novo.`) : publicLogin(r),
+    users && h('p', { class: 'small muted' }, 'Se o Windows recusar sem pedir a senha, clique com o botão direito em Este Computador, escolha Mapear unidade de rede e marque “Conectar usando credenciais diferentes”.'),
     h('p', { class: 'small muted wrap' }, `No Mac ou no Linux, use smb://${server}/${encodeURIComponent(r.name)}`),
     r.firewall && h('p', { class: 'note warn' }, 'O firewall deste servidor está ligado e pode bloquear o acesso. No terminal, libere com: sudo ufw allow Samba')) });
 }
@@ -301,7 +319,7 @@ const stopShare = (s) => confirmar(`Parar de compartilhar ${s.name}?`, 'A pasta 
 async function sharesDialog() {
   let r; try { r = await get('shares'); } catch (x) { return toast(x.message); }
   const d = modal({ title: 'Pastas compartilhadas', cancel: 'Fechar', wide: true, body: r.shares.length ? h('div', {}, r.shares.map((s) => h('div', { class: 'item' },
-    h('div', {}, h('b', {}, address(s.name)), h('div', { class: 'facts' }, h('span', { class: 'wrap' }, s.path), h('span', {}, s.write ? 'ver e alterar' : 'só ver'), h('span', {}, s.users.join(', '))), s.missing && h('p', { class: 'small' }, 'A pasta não foi encontrada: ela mudou de lugar ou o disco não está montado.')),
+    h('div', {}, h('b', {}, address(s.name)), h('div', { class: 'facts' }, h('span', { class: 'wrap' }, s.path), h('span', {}, s.write ? 'ver e alterar' : 'somente leitura'), h('span', {}, s.public ? 'pasta pública' : s.users.join(', '))), s.missing && h('p', { class: 'small' }, 'A pasta não foi encontrada: ela mudou de lugar ou o disco não está montado.')),
     h('div', { class: 'row' }, !s.missing && btn('Configurar', () => { d.close(); shareDialog(s.path); }), btn('Parar', () => { d.close(); stopShare(s); }, 'danger')))))
     : h('p', { class: 'muted' }, 'Nenhuma pasta compartilhada. Clique com o botão direito em uma pasta e escolha Compartilhar na rede.') });
 }
