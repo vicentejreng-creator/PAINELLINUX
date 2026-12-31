@@ -35,6 +35,7 @@ type server struct {
 	storage   *storage
 	system    *system
 	files     *files
+	ports     *ports
 }
 
 func env(key, def string) string {
@@ -46,6 +47,7 @@ func env(key, def string) string {
 
 func main() {
 	dataDir := env("PAINEL_DATA", "/var/lib/painel-linux")
+	confFile := env("PAINEL_CONFIG", "/etc/default/painel-linux")
 	cmd := ""
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
@@ -58,12 +60,25 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
+	case "porta":
+		if err := portCommand(confFile, dataDir, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "Erro:", err)
+			os.Exit(1)
+		}
+		return
+	case "porta-livre": // usado na instalação para escolher a primeira porta
+		b, err := firstFree("", defaultPort)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(b.port)
+		return
 	case "codigo", "redefinir-senha":
 		fmt.Println("O painel agora usa os usuários do Linux: entre com o mesmo usuário e senha do servidor.")
 		fmt.Println("Para trocar uma senha: sudo passwd USUARIO")
 		return
 	default:
-		fmt.Fprintln(os.Stderr, "uso: painel-linux [version]")
+		fmt.Fprintln(os.Stderr, "uso: painel-linux [version | porta [NÚMERO]]")
 		os.Exit(2)
 	}
 
@@ -80,7 +95,12 @@ func main() {
 
 	s.files = newFiles(s.auth.user, s.jobs)
 
-	srv := &http.Server{Addr: env("PAINEL_ADDR", ":8088"), Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
+	s.apps.panelPort = s.ports.current
+	if err := s.ports.open(env("PAINEL_ADDR", ":"+strconv.Itoa(defaultPort))); err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
@@ -88,12 +108,8 @@ func main() {
 		s.terminals.closeAll()
 		os.Exit(0)
 	}()
-	log.Printf("Painel Linux %s em %s", version, srv.Addr)
-	cert, key := os.Getenv("PAINEL_CERT"), os.Getenv("PAINEL_KEY")
-	if cert != "" && key != "" {
-		log.Fatal(srv.ListenAndServeTLS(cert, key))
-	}
-	log.Fatal(srv.ListenAndServe())
+	log.Printf("Painel Linux %s na porta %d", version, s.ports.current())
+	log.Fatal(s.ports.run(srv, os.Getenv("PAINEL_CERT"), os.Getenv("PAINEL_KEY")))
 }
 
 // httpError é um erro com mensagem pronta para mostrar ao usuário.
@@ -201,6 +217,10 @@ func (s *server) routes() http.Handler {
 	priv("GET /api/system", anyUser, func(*http.Request) (any, error) { return s.system.snapshot(), nil })
 	priv("GET /api/jobs/{id}", anyUser, s.jobs.get)
 	priv("GET /api/ports/free", anyUser, freePort)
+	priv("GET /api/port", anyUser, s.ports.state)
+	priv("POST /api/port", adminUser, s.ports.change)
+	priv("DELETE /api/port", adminUser, s.ports.cancel)
+	open("POST /api/port/confirm", s.ports.confirm) // vale o código da troca
 
 	priv("GET /api/docker/info", dockerUser, s.docker.info)
 	priv("GET /api/docker/containers", dockerUser, s.docker.containers)

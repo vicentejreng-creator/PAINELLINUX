@@ -78,7 +78,8 @@ if [ -d /run/systemd/system ]; then
 	systemctl is-active --quiet painel-linux || die "o serviço não iniciou. Veja: sudo journalctl -u painel-linux"
 fi
 
-ADDR=$(. /etc/default/painel-linux && echo "${PAINEL_ADDR:-:8088}")
+PORT=$(painel-linux porta) || PORT=80
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-say "Pronto! Abra no navegador: http://${IP:-IP-DO-SERVIDOR}:${ADDR##*:}"
+say "Pronto! Abra no navegador: http://${IP:-IP-DO-SERVIDOR}$([ "$PORT" = 80 ] || echo ":$PORT")"
+[ "$PORT" = 80 ] || echo "Para mudar a porta, entre no painel e abra Ajustes."
 echo "Entre com o mesmo usuário e senha que você usa neste servidor."

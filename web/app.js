@@ -410,13 +410,62 @@ async function smart(d) {
 }
 
 // ---- ajustes e acesso ----
+const panelURL = (port) => `${location.protocol}//${location.hostname}${port === (location.protocol === 'https:' ? 443 : 80) ? '' : ':' + port}/`;
+// Troca da porta do painel. O servidor atende nas duas portas até a nova ser
+// aberta no navegador; sem isso, ele volta sozinho para a antiga.
+function changePort(cur) {
+  const f = field('Porta nova', { type: 'number', min: 1, max: 65535, required: true, value: cur.saved !== cur.port ? cur.port : cur.port === cur.default ? '' : cur.default }, 'Com a porta 80, o endereço fica sem número no final.');
+  modal({
+    title: 'Mudar a porta do painel', action: 'Continuar', body: h('div', { class: 'stack' }, h('p', {}, `Hoje o painel abre na porta ${cur.port}.`), f.el),
+    onsubmit: async () => {
+      const r = await post('port', { port: +f.input.value });
+      if (r.done) return toast('Porta gravada.');
+      confirmPort(cur.port, r);
+    },
+  });
+}
+function confirmPort(old, { port, code, seconds }) {
+  const url = panelURL(port), st = h('p', { role: 'status' }, 'Abra o endereço novo para confirmar que ele funciona no seu aparelho:');
+  const link = h('a', { class: 'btn main', href: `${url}#porta=${code}&${new URLSearchParams(PREFS.map((k) => [k, localStorage.getItem(k) ?? '']))}`, target: '_blank', rel: 'noopener' }, 'Abrir ' + url);
+  const hint = h('p', { class: 'small muted' }, `Se ele não abrir, não se preocupe: sem a confirmação em ${Math.round(seconds / 60)} minutos, o painel continua só na porta ${old}.`);
+  let open = true;
+  const d = modal({ title: 'Falta confirmar a porta nova', cancel: 'Desistir', body: h('div', { class: 'stack' }, st, h('div', {}, link), hint) });
+  const finish = (text, bad) => { open = false; st.className = 'note' + (bad ? ' bad' : ''); st.textContent = text; hint.remove(); d.querySelector('footer button').textContent = 'Fechar'; };
+  d.addEventListener('close', () => { if (open) { open = false; api('DELETE', 'port').catch(() => {}); } });
+  (async () => {
+    for (const limit = Date.now() + (seconds + 15) * 1000; open && Date.now() < limit;) {
+      await new Promise((r) => setTimeout(r, 1500));
+      let s; try { s = await get('port'); } catch { continue; }
+      if (!open) return;
+      if (s.port === port) { link.href = url; return finish(`Pronto! O painel agora abre em ${url}. Atualize o seu favorito e feche esta janela antiga.`); }
+      if (s.next !== port) { link.remove(); return finish(`A porta ${port} não foi confirmada, então o painel continua na porta ${old}. Confira se algum firewall bloqueia a porta ${port}.`, true); }
+    }
+    if (open) finish(`Perdi o contato com a porta ${old}. Se o endereço novo abriu, a troca deu certo.`);
+  })();
+}
+// O navegador trata cada porta como outro site: a sessão e as preferências vêm junto.
+const PREFS = ['painel-tema', 'painel-detalhes', 'painel-grade'];
+async function arrive() {
+  const m = location.hash.match(/^#porta=(\w+)&?(.*)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + '#ajustes');
+  try {
+    setToken((await post('port/confirm', { code: m[1] })).token);
+    const prefs = new URLSearchParams(m[2]);
+    PREFS.forEach((k) => { if (prefs.get(k)) localStorage.setItem(k, prefs.get(k)); });
+    painelTema.set(painelTema.get());
+    toast(`Pronto! O painel agora abre em ${location.origin}. Atualize o seu favorito.`);
+  } catch (e) { toast(e.message); }
+}
 async function settings() {
-  const [sys, st] = await Promise.all([get('system'), get('status')]);
+  const [sys, st, port] = await Promise.all([get('system'), get('status'), get('port')]);
   const can = me.admin ? 'administrador: tudo no painel' : me.docker ? 'Docker e aplicativos; discos só para consulta' : 'consulta do sistema e dos discos';
   const line = (k, v) => h('div', { class: 'item' }, h('span', { class: 'muted' }, k), h('span', { class: 'wrap' }, v));
   const theme = field('Aparência', { tag: 'select', options: [['dark', 'Fundo escuro'], ['light', 'Fundo claro'], ['auto', 'Igual ao do aparelho']], value: painelTema.get(), onchange: (e) => painelTema.set(e.target.value) }, 'Vale só para este navegador.');
   return [head('Ajustes'), h('div', { class: 'stack', style: { maxWidth: '640px' } }, h('div', { class: 'card' }, theme.el), h('div', { class: 'card list' }, line('Usuário', me.user), line('Permissões', can)),
     h('p', { class: 'small muted' }, 'A conta, a senha e as permissões são as do Linux. Para trocar a senha, use o comando ', h('code', {}, 'passwd'), ' no terminal.'),
+    h('div', { class: 'card list' }, h('div', { class: 'item' }, h('span', { class: 'muted' }, 'Porta de acesso'), h('div', { class: 'row' }, h('span', { class: 'num' }, port.port), me.admin && btn('Mudar', () => changePort(port), 'slim')))),
+    port.saved !== port.port && h('p', { class: 'note warn' }, `A porta escolhida, ${port.saved}, estava ocupada por outro programa quando o painel iniciou. Por isso ele abriu na ${port.port}.`),
     h('div', { class: 'card list' }, line('Servidor', sys.hostname), line('Sistema', sys.os), line('Kernel', `${sys.kernel} (${sys.arch})`), line('Endereços na rede', (sys.ips || []).join(', ') || 'nenhum'), line('Versão do painel', st.version)),
     h('div', { class: 'row' }, btn('Sair', async () => { await post('logout').catch(() => {}); setToken(null); start(); }))),
   ];
@@ -445,4 +494,4 @@ async function start() {
   user.input.focus();
 }
 addEventListener('hashchange', () => token && go());
-start();
+arrive().then(start);

@@ -24,9 +24,10 @@ sudo ./install.sh
 ```
 
 O instalador mantém o Docker que já existir; se não houver, instala. No final
-ele mostra o endereço (porta 8088). Entre com o mesmo usuário e senha do Linux.
+ele mostra o endereço. O painel usa a porta 80, então basta abrir `http://IP-DO-SERVIDOR`;
+se ela já estiver ocupada, ele usa a 8088. Entre com o mesmo usuário e senha do Linux.
 
-Para atualizar, repita os passos com a versão nova. Para remover:
+Para atualizar, repita os passos com a versão nova; a porta que você já usa não muda. Para remover:
 `sudo apt remove painel-linux`. Aplicativos e dados continuam no servidor.
 
 ## Comandos úteis
@@ -37,7 +38,19 @@ Para atualizar, repita os passos com a versão nova. Para remover:
 | Dar acesso só ao Docker | `sudo usermod -aG docker USUARIO` |
 | Tornar administrador | `sudo usermod -aG sudo USUARIO` |
 | Ver o registro do painel | `sudo journalctl -u painel-linux` |
-| Mudar a porta ou ativar HTTPS | editar `/etc/default/painel-linux` |
+| Ver ou mudar a porta, se o painel não abrir | `painel-linux porta` ou `sudo painel-linux porta 8088` |
+| Ativar HTTPS | editar `/etc/default/painel-linux` e `sudo systemctl restart painel-linux` |
+
+## A porta do painel
+
+Mude em **Ajustes**, no botão ao lado da porta (só administradores). O painel passa a
+atender nas duas portas e pede que você abra o endereço novo. Só então fica com ele;
+sem essa confirmação em 2 minutos, por exemplo por causa de um firewall, continua na
+porta antiga.
+
+Se outro programa ocupar a porta escolhida, o painel abre na 8088 (ou na próxima
+livre) e avisa em Ajustes. O Nginx Proxy Manager precisa da porta 80: antes de
+instalá-lo, mude a do painel.
 
 ## Usuários e permissões
 
@@ -57,7 +70,7 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 
 ## Segurança
 
-- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta 8088 na internet.** Sem certificado configurado, a senha do Linux e o que você digita no terminal trafegam sem criptografia na rede.
+- O painel roda como root, porque monta discos e controla o Docker. **Use só na rede local ou por VPN e não abra a porta do painel na internet.** Sem certificado configurado, a senha do Linux e o que você digita no terminal trafegam sem criptografia na rede.
 - Discos do sistema, com swap, com os dados do Docker ou em LVM, RAID ou ZFS não podem ser formatados.
 - Formatar exige digitar o nome do disco. O painel recusa se o disco tiver mudado desde que a tela abriu ou se algum container o estiver usando.
 - Desinstalar um aplicativo não apaga os dados dele.
@@ -108,5 +121,6 @@ Para testar discos sem risco, use um arquivo como disco virtual e um fstab de te
 
 ```sh
 truncate -s 300M /tmp/disco.img && sudo losetup -fP /tmp/disco.img
-sudo PAINEL_ALLOW_LOOP=1 PAINEL_DATA=/tmp/painel PAINEL_FSTAB=/tmp/fstab go run .
+sudo PAINEL_ALLOW_LOOP=1 PAINEL_DATA=/tmp/painel PAINEL_FSTAB=/tmp/fstab \
+  PAINEL_CONFIG=/tmp/painel.conf PAINEL_ADDR=:8088 go run .
 ```

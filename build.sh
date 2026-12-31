@@ -10,13 +10,12 @@ for arch in amd64 arm64 armhf; do
 	goarch=${arch/armhf/arm}
 	root=$(mktemp -d)
 	chmod 755 "$root"
-	install -d "$root/DEBIAN" "$root/etc/default" "$root/usr/bin" "$root/lib/systemd/system"
+	install -d "$root/DEBIAN" "$root/usr/share/painel-linux" "$root/usr/bin" "$root/lib/systemd/system"
 	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=6 go build -trimpath \
 		-ldflags "-s -w -X main.version=$VERSION" -o "$root/usr/bin/painel-linux" .
 	install -m 644 packaging/painel-linux.service "$root/lib/systemd/system/"
-	install -m 644 packaging/default "$root/etc/default/painel-linux"
+	install -m 644 packaging/default "$root/usr/share/painel-linux/default"
 	install -m 755 packaging/postinst packaging/prerm packaging/postrm "$root/DEBIAN/"
-	echo /etc/default/painel-linux >"$root/DEBIAN/conffiles"
 	cat >"$root/DEBIAN/control" <<EOF
 Package: painel-linux
 Version: $VERSION

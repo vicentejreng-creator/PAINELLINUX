@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -20,6 +23,8 @@ type apps struct {
 	docker *docker
 	mu     sync.Mutex
 	busy   map[string]bool
+
+	panelPort func() int // porta do próprio painel
 }
 
 type appMeta struct {
@@ -108,6 +113,50 @@ func (a *apps) get(r *http.Request) (any, error) {
 	return map[string]any{"name": name, "meta": a.meta(name), "yaml": string(b), "path": a.path(name)}, nil
 }
 
+// published lista as portas TCP que um docker-compose abre no servidor.
+func published(name, file string) (out []int) {
+	c := exec.Command("docker", "compose", "-p", name, "-f", file, "config", "--format", "json")
+	b, err := c.Output() // sem o stderr, que pode trazer avisos
+	if err != nil {
+		return nil
+	}
+	return parsePublished(b)
+}
+
+func parsePublished(b []byte) (out []int) {
+	var cfg struct {
+		Services map[string]struct {
+			Ports []struct {
+				Published any
+				Protocol  string
+			}
+		}
+	}
+	if json.Unmarshal(b, &cfg) != nil {
+		return nil
+	}
+	for _, s := range cfg.Services {
+		for _, p := range s.Ports {
+			// O Compose informa a porta como texto; versões antigas, como número.
+			if n, err := strconv.Atoi(fmt.Sprint(p.Published)); err == nil && p.Protocol != "udp" {
+				out = append(out, n)
+			}
+		}
+	}
+	return
+}
+
+// using diz qual aplicativo instalado abre essa porta.
+func (a *apps) using(port int) string {
+	entries, _ := os.ReadDir(a.dir)
+	for _, e := range entries {
+		if n := e.Name(); e.IsDir() && reApp.MatchString(n) && a.exists(n) && slices.Contains(published(n, a.path(n, "docker-compose.yml")), port) {
+			return a.meta(n).Title
+		}
+	}
+	return ""
+}
+
 // validate confere o compose num arquivo temporário antes de tocar no atual.
 func (a *apps) validate(name, yaml string) error {
 	if strings.TrimSpace(yaml) == "" {
@@ -127,6 +176,9 @@ func (a *apps) validate(name, yaml string) error {
 			return err
 		}
 		return bad("docker-compose inválido: %s", strings.ReplaceAll(out, tmp+"/", ""))
+	}
+	if p := a.panelPort(); slices.Contains(published(name, f), p) {
+		return &httpError{409, fmt.Sprintf("este aplicativo precisa da porta %d, que é a do próprio painel. Mude a porta do painel em Ajustes e tente de novo", p)}
 	}
 	return nil
 }
