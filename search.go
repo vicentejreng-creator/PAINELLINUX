@@ -100,13 +100,14 @@ type searchState struct {
 	More   bool `json:"more"` // parou no limite de resultados
 }
 
-// skipSearch deixa de fora as pastas que não têm arquivos de verdade e as lixeiras.
+// skipSearch deixa de fora as pastas que não têm arquivos de verdade, as lixeiras e
+// as cópias do backup, que repetiriam cada arquivo e não devem ser mexidas à mão.
 func skipSearch(p string) bool {
 	switch p {
 	case "/proc", "/sys", "/dev", "/run", "/var/lib/docker", "/var/lib/containerd":
 		return true
 	}
-	return strings.HasPrefix(filepath.Base(p), ".Trash-") || strings.HasSuffix(p, "/.local/share/Trash")
+	return isTrash(p) || filepath.Base(p) == bkTop
 }
 
 // searchFiles roda com as credenciais do usuário: só aparece o que o Linux deixa

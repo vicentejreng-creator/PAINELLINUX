@@ -34,8 +34,6 @@ func (g *filesRig) must(who, path string, body any) {
 	}
 }
 
-func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
-
 func TestTrash(t *testing.T) {
 	g := newFilesRig(t)
 	p := g.file("casa-ana/50% relatório?.txt", "um", g.ana, 0o640)

@@ -56,7 +56,7 @@ func TestNewerKernel(t *testing.T) {
 	}
 }
 
-func TestSchedule(t *testing.T) {
+func TestPowerSchedule(t *testing.T) {
 	now := time.Unix(1000, 0)
 	s := parseSchedule("USEC=1600000000\nWARN_WALL=1\nMODE=reboot\n", now)
 	if s == nil || s.Action != "reboot" || s.In != 600 {

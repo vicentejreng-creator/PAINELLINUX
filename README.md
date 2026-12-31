@@ -14,6 +14,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Atualizações:** aviso quando um aplicativo, o painel ou o sistema tem versão nova, com um botão para atualizar cada um.
 - **Ligar e desligar:** desligar ou reiniciar o servidor, na hora ou em um horário marcado.
+- **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco, em dia e hora marcados, e restaurar pela tela.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 - **Avisos no celular:** mensagem por Telegram ou e-mail quando um disco enche ou dá sinais de defeito, ou quando um aplicativo para sozinho.
 
@@ -59,7 +60,7 @@ instalá-lo, mude a do painel.
 ## Lixeira, busca e ZIP
 
 - **Lixeira:** o que se exclui em **Arquivos** vai para a lixeira de quem excluiu e pode ser restaurado. O espaço só é liberado ao excluir de vez; nada é apagado sozinho. Cada disco guarda os seus itens: na pasta pessoal, em `~/.local/share/Trash`; nos outros discos, em `.Trash-UID`, na raiz. É o mesmo padrão dos ambientes gráficos do Linux. O modo administrador usa a lixeira do root. O que for excluído pela rede (Windows) ou pelo terminal não passa pela lixeira.
-- **Busca:** digite no campo **Buscar** e tecle Enter para procurar em todas as pastas que o seu usuário Linux pode abrir. Não diferencia acentos nem maiúsculas, aceita várias palavras e modelos como `*.pdf`. Procura pelo nome, não pelo conteúdo.
+- **Busca:** digite no campo **Buscar** e tecle Enter para procurar em todas as pastas que o seu usuário Linux pode abrir. Não diferencia acentos nem maiúsculas, aceita várias palavras e modelos como `*.pdf`. Procura pelo nome, não pelo conteúdo, e deixa de fora as lixeiras e as cópias do **Backup**.
 - **ZIP:** **Extrair aqui** cria uma pasta ao lado do ZIP, sem substituir nada. ZIPs com senha e outros formatos (RAR, 7z) não são aceitos.
 
 ## Atualizar, desligar e reiniciar
@@ -100,6 +101,23 @@ e-mail, escolha o que quer receber e use **Testar**. A tela explica cada passo.
 - O código do robô e a senha do e-mail ficam em `/var/lib/painel-linux/alerts.json`, que só o root lê, e nunca voltam para a tela. O e-mail só é enviado por conexão protegida.
 - As mensagens passam pelo Telegram ou pelo seu provedor de e-mail e levam o nome do servidor, dos discos e dos aplicativos.
 
+## Backup
+
+Em **Backup** (só administradores), escolha o disco, as pastas, os aplicativos e o
+horário. O disco não é formatado: tudo fica na pasta `painel-backup` dele, e o resto
+do disco não é tocado. Serve em ext4, NTFS e exFAT; em FAT32, arquivos de 4 GB ou mais ficam de fora.
+
+- Cada backup é uma versão completa, mas só o que mudou é copiado. O painel guarda as últimas 7 (ou quantas você escolher) e apaga as mais antigas.
+- O painel só aceita um disco diferente daquele onde as pastas estão. Se o disco estiver conectado e desmontado, ele o monta para a cópia e desmonta no fim.
+- De cada aplicativo entram o `docker-compose.yml`, a pasta de dados e os volumes. Ele é desligado durante a cópia, porque um banco de dados copiado enquanto grava pode não abrir depois. Pastas de mídia, como a de filmes, não entram sozinhas: acrescente em **Pastas**.
+- O que está na lixeira não entra na cópia das pastas.
+- Se uma pasta sumir ou aparecer vazia (disco desmontado, por exemplo), o painel avisa e mantém a cópia anterior dela.
+- Se o servidor estava desligado no horário, o backup é feito quando ele ligar.
+- **Restaurar uma pasta** ou um arquivo cria uma cópia ao lado do original ou grava no lugar dele. **Restaurar um aplicativo** troca os dados atuais pelos da versão escolhida.
+- Num servidor novo, instale o painel, conecte o disco e abra **Backup**: as cópias do servidor antigo aparecem lá.
+- As cópias não são criptografadas. Em NTFS e exFAT, que não guardam as permissões do Linux, quem tem conta no servidor consegue abri-las.
+- Os arquivos da cópia mais nova podem ser abertos em qualquer computador, em `painel-backup/SERVIDOR/atual`. Não mude nada ali.
+
 ## Usuários e permissões
 
 O painel não tem contas próprias: usa as contas locais do Linux, e cada uma pode
@@ -132,6 +150,7 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 - `/var/lib/painel-linux/apps/NOME/docker-compose.yml`: cada aplicativo, em formato comum do Docker Compose.
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
 - `/mnt/NOME`: discos montados pelo painel.
+- `/var/lib/painel-linux/backup.json`: a configuração do backup.
 
 ## A lista da loja
 
@@ -168,7 +187,7 @@ em todos os servidores com o painel, então proteja a conta.
 
 ## Desenvolver
 
-Precisa de Go 1.24 ou mais novo, sem outras dependências. O terminal usa o
+Precisa de Go 1.25 ou mais novo, sem outras dependências. O terminal usa o
 [xterm.js](https://xtermjs.org) (licença MIT), incluído em `web/vendor/`.
 
 ```sh

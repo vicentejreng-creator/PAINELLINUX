@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,13 @@ import (
 // A lixeira segue o padrão do freedesktop.org, o mesmo dos ambientes gráficos do
 // Linux: ~/.local/share/Trash para o disco da pasta pessoal e .Trash-UID na raiz
 // dos outros discos. Assim, excluir é só trocar o item de lugar no mesmo disco.
+
+var reTopTrash = regexp.MustCompile(`^\.Trash-[0-9]+$`)
+
+// isTrash reconhece a pasta de uma lixeira, de qualquer usuário.
+func isTrash(p string) bool {
+	return reTopTrash.MatchString(filepath.Base(p)) || strings.HasSuffix(p, "/.local/share/Trash")
+}
 
 // ---- lado do servidor ----
 

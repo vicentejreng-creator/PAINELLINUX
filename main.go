@@ -45,6 +45,7 @@ type server struct {
 	alerts    *alerts
 	updates   *updates
 	power     *power
+	backup    *backup
 }
 
 func env(key, def string) string {
@@ -115,6 +116,10 @@ func main() {
 	s.power = newPower(s.jobs, s.updates)
 	s.updates.power = s.power
 	s.apps.changed = s.updates.apps.again
+	s.backup = newBackup(dataDir, s.apps, s.docker, s.storage, s.jobs)
+	s.storage.backingUp = s.backup.uses
+	s.backup.notify = s.alerts.notify
+	s.backup.updating = func() bool { return s.updates.task().State == "running" }
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
@@ -122,6 +127,7 @@ func main() {
 		log.Fatal(err)
 	}
 	go s.updates.loop()
+	go s.backup.loop()
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
@@ -314,6 +320,7 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/alerts/email", adminUser, s.alerts.emailSave)
 	priv("POST /api/alerts/{channel}/test", adminUser, s.alerts.test)
 	priv("DELETE /api/alerts/{channel}", adminUser, s.alerts.disconnect)
+
 	priv("GET /api/power", adminUser, s.power.state)
 	priv("POST /api/power", adminUser, s.power.set)
 	priv("DELETE /api/power", adminUser, s.power.cancel)
@@ -325,6 +332,15 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/updates/system", adminUser, s.updates.updateSystem)
 	priv("GET /api/updates/apps", dockerUser, s.updates.apps.state)
 	priv("POST /api/updates/apps", dockerUser, s.updates.apps.check)
+
+	priv("GET /api/backup", adminUser, s.backup.status)
+	priv("PUT /api/backup", adminUser, s.backup.save)
+	priv("GET /api/backup/apps", adminUser, s.backup.listApps)
+	priv("POST /api/backup/run", adminUser, s.backup.runNow)
+	priv("DELETE /api/backup/run", adminUser, s.backup.stop)
+	priv("GET /api/backup/versions", adminUser, s.backup.versions)
+	priv("GET /api/backup/browse", adminUser, s.backup.browse)
+	priv("POST /api/backup/restore", adminUser, s.backup.restore)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})

@@ -23,6 +23,7 @@ type storage struct {
 	docker    *docker
 	jobs      *jobs
 	release   func(dir string) // fecha as conexões de rede às pastas do disco
+	backingUp func(dir string) bool
 }
 
 // blk é um nó da árvore do lsblk.
@@ -522,6 +523,9 @@ func (s *storage) unmountAll(n *blk) error {
 	for _, m := range dirs {
 		if !userMount(m) {
 			return &httpError{403, m + " é usado pelo sistema e não pode ser desmontado"}
+		}
+		if s.backingUp != nil && s.backingUp(m) {
+			return &httpError{409, "há um backup em andamento neste disco; espere terminar ou cancele em Backup"}
 		}
 		if u := s.usedBy(m); len(u) > 0 {
 			return &httpError{409, "pare antes os containers que usam este disco: " + strings.Join(u, ", ")}
