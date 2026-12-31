@@ -31,6 +31,9 @@ type storage struct {
 	state string                      // arquivo com o que se sabe das conexões
 	att   atomic.Pointer[attachState] // nunca alterado no lugar: quem grava troca, com mu travado
 	fails map[string]int
+
+	probeMu sync.Mutex
+	probes  map[string]*probe
 }
 
 // blk é um nó da árvore do lsblk.
@@ -207,20 +210,21 @@ type partView struct {
 }
 
 type diskView struct {
-	ID       string     `json:"id"`
-	Port     string     `json:"port"` // porta USB do servidor; igual nos HDs de uma baia
-	Name     string     `json:"name"`
-	Path     string     `json:"path"`
-	Model    string     `json:"model"`
-	Serial   string     `json:"serial"`
-	Size     uint64     `json:"size"`
-	Tran     string     `json:"tran"`
-	External bool       `json:"external"`
-	SSD      bool       `json:"ssd"`
-	RO       bool       `json:"ro"`
-	System   bool       `json:"system"`
-	Locked   string     `json:"locked"`
-	Parts    []partView `json:"parts"`
+	ID       string       `json:"id"`
+	Port     string       `json:"port"` // porta USB do servidor; igual nos HDs de uma baia
+	Name     string       `json:"name"`
+	Path     string       `json:"path"`
+	Model    string       `json:"model"`
+	Serial   string       `json:"serial"`
+	Size     uint64       `json:"size"`
+	Tran     string       `json:"tran"`
+	External bool         `json:"external"`
+	SSD      bool         `json:"ssd"`
+	RO       bool         `json:"ro"`
+	System   bool         `json:"system"`
+	Locked   string       `json:"locked"`
+	Content  contentState `json:"content"`
+	Parts    []partView   `json:"parts"`
 }
 
 func external(d *blk) bool { return str(d.Tran) == "usb" || d.RM || d.Hotplug && str(d.Tran) != "sata" }
@@ -247,6 +251,9 @@ func (s *storage) list(*http.Request) (any, error) {
 		v.ID = d.identity()
 		v.Port, _ = d.usb()
 		v.System, v.Locked = protection(d, root, uuids)
+		if !v.System {
+			v.Content = s.content(d)
+		}
 		d.walk(func(n *blk) {
 			if len(n.Children) > 0 || n == d && str(n.Fstype) == "" && len(n.mounts()) == 0 {
 				return
@@ -747,6 +754,9 @@ func (s *storage) format(r *http.Request) (any, error) {
 	// podem ter o mesmo tamanho e o mesmo número de série.
 	if d.identity() != in.ID {
 		return nil, errDiskChanged
+	}
+	if err := s.formattable(d); err != nil {
+		return nil, err
 	}
 	if in.Mount { // antes de apagar, e não depois
 		if err := s.newDir("/mnt/"+in.Label, d); err != nil {

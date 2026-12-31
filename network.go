@@ -602,7 +602,7 @@ func (n *network) ready(id string) (netConf, error) {
 // dirs são as pastas reservadas para as unidades, conectadas ou não.
 func (n *network) dirs() (out []fstabLine) {
 	for _, u := range n.list() {
-		out = append(out, fstabLine{netKey + n.conf(u).ID, n.conf(u).dir()})
+		out = append(out, fstabLine{UUID: netKey + n.conf(u).ID, Dir: n.conf(u).dir()})
 	}
 	return
 }

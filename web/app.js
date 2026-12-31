@@ -384,8 +384,8 @@ async function disks() {
   const outside = ds.filter((d) => d.external), alone = outside.filter((d) => !ports.includes(d.port));
   const group = (title, list, empty) => h('section', { class: 'stack', style: { marginBottom: '28px' } }, h('h2', {}, title), list.length ? list.map(diskCard) : h('p', { class: 'muted' }, empty));
   return [head('Discos', me.admin ? 'Monte, formate e acompanhe os discos do servidor.' : `Só para consulta: ${me.user} não tem sudo neste servidor.`, btn('Procurar discos', act(() => me.admin && post('storage/rescan'), 'Lista de discos atualizada'))), group('Internos', ds.filter((d) => !d.external), 'Nenhum disco interno encontrado.'), h('section', { class: 'stack', style: { marginBottom: '28px' } }, h('h2', {}, 'Externos'), ports.map(bay), alone.map(diskCard), !outside.length && h('p', { class: 'muted' }, 'Nenhum disco externo. Conecte um disco USB e ele aparece aqui em alguns segundos.')),
-    gone.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Desconectados'), h('div', { class: 'card' }, h('p', { class: 'small muted' }, 'Quando voltarem, serão montados sozinhos nas mesmas pastas.'), gone.map((g) => h('div', { class: 'item' }, h('div', {}, h('b', { class: 'wrap' }, g.dir), h('div', { class: 'facts' }, h('span', {}, g.released ? 'ejetado ou desmontado' : 'saiu sem ser ejetado'))),
-      me.admin && btn('Esquecer', () => confirmar(`Esquecer o disco de ${g.dir}?`, 'Ele deixa de ser montado sozinho. Os arquivos dele não são apagados.', 'Esquecer', () => post('storage/forget', { uuid: g.uuid })))))))];
+    gone.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Desconectados'), h('div', { class: 'card' }, h('p', { class: 'small muted' }, 'Quando voltarem, serão montados sozinhos nas mesmas pastas.'), gone.map((g) => h('div', { class: 'item' }, h('div', {}, h('b', { class: 'wrap' }, g.dir), h('div', { class: 'facts' }, h('span', {}, g.released ? 'ejetado ou desmontado' : 'desconectado ou sem resposta'))),
+      me.admin && g.managed && btn('Esquecer', () => confirmar(`Esquecer o disco de ${g.dir}?`, 'Ele deixa de ser montado sozinho. Os arquivos dele não são apagados.', 'Esquecer', () => post('storage/forget', { uuid: g.uuid })))))))];
 }
 let taken = new Set(); // pastas de discos, inclusive dos desconectados
 function freeName(base) {
@@ -395,13 +395,15 @@ function freeName(base) {
   return base + i;
 }
 const where = (d) => `${d.parts.flatMap((p) => p.mounts)[0] || d.parts.map((p) => p.label).find(Boolean) || d.name} (${size(d.size)})`;
+const EMPTY = { mute: 'Partições desconhecidas.', checking: 'Lendo o disco… Toque em Procurar discos daqui a alguns segundos.', unknown: 'Este disco tem conteúdo que o painel não reconhece. Formatar apaga esse conteúdo.' };
 function diskCard(d) {
   const kind = d.tran === 'nvme' ? 'SSD NVMe' : d.tran === 'usb' ? 'USB' : d.ssd ? 'SSD' : 'HD';
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', { class: 'row', style: { flexWrap: 'nowrap', minWidth: 0 } }, h('div', { class: 'tile s', style: { background: d.external ? '#b0772a' : '#3c6f86' } }, icon(d.external ? 'usb' : 'disk')),
     h('div', { style: { minWidth: 0 } }, h('h3', { class: 'wrap' }, d.model || 'Disco ' + d.name), h('div', { class: 'facts' }, h('span', { class: 'num' }, size(d.size)), h('span', {}, kind), h('span', {}, d.name), d.ro && h('span', {}, 'somente leitura')))),
-  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), me.admin && btn('Saúde', () => smart(d)), me.admin && d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name, id: d.id }), 'Pode desconectar o disco')), me.admin && !d.locked && !d.ro && btn('Formatar', () => format(d), 'danger'))),
+  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), me.admin && btn('Saúde', () => smart(d)), me.admin && d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name, id: d.id }), 'Pode desconectar o disco')), me.admin && !d.locked && !d.ro && !['mute', 'checking'].includes(d.content) && btn('Formatar', () => format(d), 'danger'))),
   d.locked && h('p', { class: 'small muted', style: { marginTop: '10px' } }, `Protegido contra formatação: ${d.locked}.`),
-  h('div', { style: { marginTop: '10px' } }, d.parts.length ? d.parts.map((p) => part(d, p)) : h('p', { class: 'muted' }, 'Sem partições.' + (me.admin ? ' Formate para começar a usar.' : ''))));
+  d.content === 'mute' && h('p', { class: 'note bad', style: { marginTop: '10px' } }, 'Este disco aparece, mas não responde à leitura. Isso não quer dizer que esteja vazio: os arquivos podem estar intactos. Confira o cabo, a energia e a porta USB, e toque em Procurar discos.'),
+  h('div', { style: { marginTop: '10px' } }, d.parts.length ? d.parts.map((p) => part(d, p)) : h('p', { class: 'muted' }, EMPTY[d.content] ?? 'Sem partições.' + (me.admin ? ' Formate para começar a usar.' : ''))));
 }
 function part(d, p) {
   const at = p.mounts.join(', ');

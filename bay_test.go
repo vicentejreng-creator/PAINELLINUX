@@ -43,7 +43,7 @@ func TestDeadMounts(t *testing.T) {
 }
 
 func TestAwayFrom(t *testing.T) {
-	ours := []fstabLine{{"u1", "/mnt/hd1"}, {"u2", "/mnt/hd2"}}
+	ours := []fstabLine{{"u1", "/mnt/hd1", true}, {"u2", "/mnt/hd2", false}}
 	mounts := [][2]string{{"/", "/dev/sda1"}, {"/mnt/hd1", "/dev/sdb1"}}
 	for p, want := range map[string]string{"/mnt/hd1/fotos": "", "/mnt/hd2": "/mnt/hd2", "/mnt/hd2/fotos": "/mnt/hd2", "/mnt/hd20": "", "/home/a": ""} {
 		if got := awayFrom(p, ours, mounts); got != want {
