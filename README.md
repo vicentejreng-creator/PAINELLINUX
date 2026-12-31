@@ -9,7 +9,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
 - **Loja:** mais de 40 aplicativos prontos (Jellyfin, Immich, Nextcloud, Home Assistant, DDNS e outros) ou o seu próprio `docker-compose.yml`. A lista vem deste repositório e cresce sem atualizar o painel.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
-- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
+- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir (com lixeira), buscar em todas as pastas, extrair ZIP, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
 - **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
@@ -52,6 +52,12 @@ porta antiga.
 Se outro programa ocupar a porta escolhida, o painel abre na 8088 (ou na próxima
 livre) e avisa em Ajustes. O Nginx Proxy Manager precisa da porta 80: antes de
 instalá-lo, mude a do painel.
+
+## Lixeira, busca e ZIP
+
+- **Lixeira:** o que se exclui em **Arquivos** vai para a lixeira de quem excluiu e pode ser restaurado. O espaço só é liberado ao excluir de vez; nada é apagado sozinho. Cada disco guarda os seus itens: na pasta pessoal, em `~/.local/share/Trash`; nos outros discos, em `.Trash-UID`, na raiz. É o mesmo padrão dos ambientes gráficos do Linux. O modo administrador usa a lixeira do root. O que for excluído pela rede (Windows) ou pelo terminal não passa pela lixeira.
+- **Busca:** digite no campo **Buscar** e tecle Enter para procurar em todas as pastas que o seu usuário Linux pode abrir. Não diferencia acentos nem maiúsculas, aceita várias palavras e modelos como `*.pdf`. Procura pelo nome, não pelo conteúdo.
+- **ZIP:** **Extrair aqui** cria uma pasta ao lado do ZIP, sem substituir nada. ZIPs com senha e outros formatos (RAR, 7z) não são aceitos.
 
 ## Compartilhar pastas na rede
 

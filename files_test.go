@@ -54,12 +54,18 @@ func newFilesRig(t *testing.T) *filesRig {
 		"POST /api/files/transfer": f.transfer, "POST /api/files/delete": f.remove, "POST /api/files/ticket": f.ticket, "GET /api/jobs/{id}": js.get} {
 		mux.HandleFunc(p, wrap(h))
 	}
+	for p, h := range map[string]handler{"GET /api/files/trash": f.trash, "POST /api/files/trash/restore": f.trashJob("trash-restore", ""),
+		"POST /api/files/trash/purge": f.trashJob("trash-purge", ""), "POST /api/files/unzip": f.unzip} {
+		mux.HandleFunc(p, wrap(h))
+	}
+	mux.HandleFunc("GET /api/files/search", f.search)
 	mux.HandleFunc("PUT /api/files/content", f.upload)
 	mux.HandleFunc("GET /api/files/raw/{ticket}/{name}", f.raw)
 	g.srv = httptest.NewServer(mux)
 	t.Cleanup(g.srv.Close)
 	g.mk("casa-ana", g.ana, 0o700)
 	g.mk("casa-rui", g.rui, 0o755)
+	g.ana.Home, g.rui.Home, f.rootHome = dir+"/casa-ana", dir+"/casa-rui", g.mk("casa-root", &linuxUser{}, 0o700)
 	return g
 }
 
