@@ -288,11 +288,11 @@ func judgeGone(gone []absentDisk, apps []string) (f findings) {
 	}
 	p := problem{Key: goneKey, Level: len(gone), Title: "Disco desconectado", Done: "Os discos que faltavam voltaram."}
 	if len(gone) == 1 {
-		p.Text = "O disco de " + dirs[0] + " não está conectado e ninguém o ejetou pelo painel."
+		p.Text = "O disco de " + dirs[0] + " não está conectado ou não abre, e ninguém o ejetou pelo painel."
 		p.Done = "O disco que faltava voltou."
 	} else {
 		p.Title = fmt.Sprintf("%d discos desconectados", len(gone))
-		p.Text = "Os discos de " + strings.Join(dirs, ", ") + " não estão conectados e ninguém os ejetou pelo painel."
+		p.Text = "Os discos de " + strings.Join(dirs, ", ") + " não estão conectados ou não abrem, e ninguém os ejetou pelo painel."
 	}
 	p.Text += " Confira o cabo USB e a energia."
 	if len(apps) > 0 {
@@ -314,6 +314,14 @@ func (w *watcher) checkGone() {
 		return
 	}
 	w.gone = len(gone)
+	mute, err := w.storage.mute()
+	if err != nil {
+		return
+	}
+	w.alerts.report(alertHealth, judgeMute(mute, gone))
+	if len(mute) > 0 {
+		return // o que falta já foi dito no aviso de cima
+	}
 	var apps []string
 	for _, g := range gone {
 		for _, a := range w.storage.usedBy(g.Dir) {
