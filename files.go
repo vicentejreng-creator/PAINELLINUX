@@ -31,6 +31,8 @@ type files struct {
 	user func(*http.Request) *linuxUser
 	jobs *jobs
 
+	rootHome string // onde fica a lixeira do modo administrador
+
 	mu      sync.Mutex
 	tickets map[string]*ticket
 }
@@ -46,7 +48,7 @@ type ticket struct {
 }
 
 func newFiles(user func(*http.Request) *linuxUser, js *jobs) *files {
-	return &files{user: user, jobs: js, tickets: map[string]*ticket{}}
+	return &files{user: user, jobs: js, rootHome: "/root", tickets: map[string]*ticket{}}
 }
 
 // actor diz com qual conta agir. Quem está no grupo sudo pode pedir o modo
@@ -173,6 +175,12 @@ func (f *files) places(r *http.Request) (any, error) { return f.simple(r, fileRe
 func (f *files) list(r *http.Request) (any, error) {
 	return f.simple(r, fileReq{Op: "list", Path: needPath(r.URL.Query().Get("path"))})
 }
+func (f *files) entry(r *http.Request) (any, error) {
+	return f.simple(r, fileReq{Op: "entry", Path: needPath(r.URL.Query().Get("path"))})
+}
+func (f *files) usage(r *http.Request) (any, error) {
+	return f.simple(r, fileReq{Op: "usage", Path: needPath(r.URL.Query().Get("path"))})
+}
 func (f *files) text(r *http.Request) (any, error) {
 	return f.simple(r, fileReq{Op: "text", Path: needPath(r.URL.Query().Get("path"))})
 }
@@ -216,6 +224,15 @@ func (f *files) bulk(r *http.Request, op string) (any, error) {
 	}
 	q := fileReq{Op: op, Paths: in.Paths}
 	title := "Excluir arquivos"
+	if op == "delete" {
+		q.Home, q.Forever = f.trashHome(u), in.Forever
+		if !q.Forever {
+			title = "Mover para a lixeira"
+			if err := f.openTrashes(r.Context(), u, q); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if op == "transfer" {
 		q.Path, q.Move, q.Conflict = needPath(in.Path), in.Move, in.Conflict
 		title = "Copiar arquivos"

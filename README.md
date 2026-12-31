@@ -9,9 +9,15 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
 - **Loja:** mais de 40 aplicativos prontos (Jellyfin, Immich, Nextcloud, Home Assistant, DDNS e outros) ou o seu próprio `docker-compose.yml`. A lista vem deste repositório e cresce sem atualizar o painel.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
-- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador.
+- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir (com lixeira), buscar em todas as pastas, extrair ZIP, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
+- **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
+- **Atualizações:** aviso quando um aplicativo, o painel ou o sistema tem versão nova, com um botão para atualizar cada um.
+- **Ligar e desligar:** desligar ou reiniciar o servidor, na hora ou em um horário marcado.
+- **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco, em dia e hora marcados, e restaurar pela tela.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
+- **Baias de HDs por USB:** cada HD volta sempre para a mesma pasta, mesmo com as letras trocadas ou com a baia ligada depois do servidor. Dá para ejetar um HD só ou todos juntos.
+- **Avisos no celular:** mensagem por Telegram ou e-mail quando um disco enche ou dá sinais de defeito, ou quando um aplicativo para sozinho.
 
 ## Instalar
 
@@ -34,7 +40,7 @@ Para atualizar, repita os passos com a versão nova; a porta que você já usa n
 
 | Para | Comando |
 | --- | --- |
-| Trocar ou redefinir uma senha | `sudo passwd USUARIO` |
+| Trocar ou redefinir uma senha sem o painel | `sudo passwd USUARIO` |
 | Dar acesso só ao Docker | `sudo usermod -aG docker USUARIO` |
 | Tornar administrador | `sudo usermod -aG sudo USUARIO` |
 | Ver o registro do painel | `sudo journalctl -u painel-linux` |
@@ -52,6 +58,67 @@ Se outro programa ocupar a porta escolhida, o painel abre na 8088 (ou na próxim
 livre) e avisa em Ajustes. O Nginx Proxy Manager precisa da porta 80: antes de
 instalá-lo, mude a do painel.
 
+## Lixeira, busca e ZIP
+
+- **Lixeira:** o que se exclui em **Arquivos** vai para a lixeira de quem excluiu e pode ser restaurado. O espaço só é liberado ao excluir de vez; nada é apagado sozinho. Cada disco guarda os seus itens: na pasta pessoal, em `~/.local/share/Trash`; nos outros discos, em `.Trash-UID`, na raiz. É o mesmo padrão dos ambientes gráficos do Linux. O modo administrador usa a lixeira do root. O que for excluído pela rede (Windows) ou pelo terminal não passa pela lixeira.
+- **Busca:** digite no campo **Buscar** e tecle Enter para procurar em todas as pastas que o seu usuário Linux pode abrir. Não diferencia acentos nem maiúsculas, aceita várias palavras e modelos como `*.pdf`. Procura pelo nome, não pelo conteúdo, e deixa de fora as lixeiras e as cópias do **Backup**.
+- **ZIP:** **Extrair aqui** cria uma pasta ao lado do ZIP, sem substituir nada. ZIPs com senha e outros formatos (RAR, 7z) não são aceitos.
+
+## Atualizar, desligar e reiniciar
+
+Tudo fica em **Ajustes**, só para administradores. O painel procura novidades duas
+vezes por dia, e o botão **Procurar agora** faz isso na hora.
+
+- **Aplicativos:** os que têm versão nova mostram **Versão nova** na tela Início. O painel compara a imagem em uso com a publicada na mesma etiqueta (`latest`, por exemplo), sem baixar nada. Trocar de etiqueta, como de `postgres:16` para `postgres:17`, continua sendo uma edição do docker-compose. Imagens de registros com senha não são conferidas.
+- **Sistema:** o botão faz o mesmo que `apt upgrade`: não remove programas e mantém as configurações que você mudou. Passar para uma nova edição do Debian (da 13 para a 14) não é feito pelo painel.
+- **Painel:** baixa a última versão publicada neste repositório, confere o arquivo e instala. Se o programa novo não ficar de pé, o anterior volta sozinho.
+- A atualização roda fora do painel e continua se você fechar a página. O registro fica em `/var/lib/painel-linux/atualizacao/registro`.
+- O horário marcado vale uma vez. Se o servidor reiniciar antes, ele é esquecido. `sudo shutdown -c` também cancela.
+
+Para desligar a busca de versões do painel, use `PAINEL_UPDATE_URL=off` em `/etc/default/painel-linux`.
+
+## Compartilhar pastas na rede
+
+Em **Arquivos**, clique com o botão direito na pasta e escolha **Compartilhar na
+rede** (só administradores). Na primeira vez, o painel instala o Samba. Depois, abra
+no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
+
+- Cada pessoa entra com o usuário do Linux e uma **senha de rede**, criada ao compartilhar. Ela é separada da senha do Linux: trocar ou bloquear uma não muda a outra. Para retirar a senha de rede de alguém: `sudo smbpasswd -x USUARIO`.
+- As permissões do Linux continuam valendo: quem só pode ler a pasta no servidor também só lê pela rede.
+- Escolha **Somente leitura** para as pessoas verem e copiarem sem alterar nada.
+- Uma **pasta pública** abre para qualquer pessoa da rede, sem senha, e todas agem como o dono da pasta. O Windows 11 atual bloqueia acesso sem senha: nele, use o usuário `publico` e a senha mostrada pelo painel. Essa conta só serve para pastas públicas e some quando a última deixa de ser compartilhada.
+- Enquanto existir uma pasta pública, um Windows sem conta neste servidor entra como convidado, e pode recusar as outras pastas sem pedir a senha. Nesse caso, use **Mapear unidade de rede** com credenciais diferentes.
+- O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
+- Não abra a porta 445 na internet.
+
+## Avisos no celular
+
+Em **Ajustes**, **Avisos no celular** (só administradores), conecte o Telegram ou um
+e-mail, escolha o que quer receber e use **Testar**. A tela explica cada passo.
+
+- O espaço dos discos é conferido a cada 5 minutos, a saúde a cada hora (sem acordar um disco em repouso) e os aplicativos a cada 30 segundos.
+- Cada problema gera um aviso, e outro quando se resolve ou piora. Um aplicativo que alguém parou não gera aviso.
+- Sem internet, as mensagens esperam por até 3 dias.
+- O código do robô e a senha do e-mail ficam em `/var/lib/painel-linux/alerts.json`, que só o root lê, e nunca voltam para a tela. O e-mail só é enviado por conexão protegida.
+- As mensagens passam pelo Telegram ou pelo seu provedor de e-mail e levam o nome do servidor, dos discos e dos aplicativos.
+
+## Backup
+
+Em **Backup** (só administradores), escolha o disco, as pastas, os aplicativos e o
+horário. O disco não é formatado: tudo fica na pasta `painel-backup` dele, e o resto
+do disco não é tocado. Serve em ext4, NTFS e exFAT; em FAT32, arquivos de 4 GB ou mais ficam de fora.
+
+- Cada backup é uma versão completa, mas só o que mudou é copiado. O painel guarda as últimas 7 (ou quantas você escolher) e apaga as mais antigas.
+- O painel só aceita um disco diferente daquele onde as pastas estão. Se o disco estiver conectado e desmontado, ele o monta para a cópia e desmonta no fim.
+- De cada aplicativo entram o `docker-compose.yml`, a pasta de dados e os volumes. Ele é desligado durante a cópia, porque um banco de dados copiado enquanto grava pode não abrir depois. Pastas de mídia, como a de filmes, não entram sozinhas: acrescente em **Pastas**.
+- O que está na lixeira não entra na cópia das pastas.
+- Se uma pasta sumir ou aparecer vazia (disco desmontado, por exemplo), o painel avisa e mantém a cópia anterior dela.
+- Se o servidor estava desligado no horário, o backup é feito quando ele ligar.
+- **Restaurar uma pasta** ou um arquivo cria uma cópia ao lado do original ou grava no lugar dele. **Restaurar um aplicativo** troca os dados atuais pelos da versão escolhida.
+- Num servidor novo, instale o painel, conecte o disco e abra **Backup**: as cópias do servidor antigo aparecem lá.
+- As cópias não são criptografadas. Em NTFS e exFAT, que não guardam as permissões do Linux, quem tem conta no servidor consegue abri-las.
+- Os arquivos da cópia mais nova podem ser abertos em qualquer computador, em `painel-backup/SERVIDOR/atual`. Não mude nada ali.
+
 ## Usuários e permissões
 
 O painel não tem contas próprias: usa as contas locais do Linux, e cada uma pode
@@ -65,6 +132,9 @@ nele o que já pode no servidor.
 
 Todas têm o terminal, com as permissões da própria conta. Uma mudança de grupo,
 de `sudo` ou de senha vale na hora, e trocar a senha desconecta as sessões abertas.
+Em **Ajustes**, cada pessoa troca a própria senha, informando a atual, e quem é
+administrador cria usuários e troca a senha dos outros. As contas são criadas no
+próprio Linux, com pasta em `/home`. Contas do sistema e o root não aparecem ali.
 Contas sem senha, bloqueadas, vencidas ou com shell `nologin` não entram.
 O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do painel.
 
@@ -81,6 +151,7 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 - `/var/lib/painel-linux/apps/NOME/docker-compose.yml`: cada aplicativo, em formato comum do Docker Compose.
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
 - `/mnt/NOME`: discos montados pelo painel.
+- `/var/lib/painel-linux/backup.json`: a configuração do backup.
 
 ## A lista da loja
 
@@ -107,9 +178,17 @@ em duas etapas.
 Para usar outra lista, defina `PAINEL_CATALOG_URL` em `/etc/default/painel-linux`.
 O valor `off` desliga a busca. Confira a lista com `go test ./...` antes de publicar.
 
+## Publicar uma versão
+
+O botão de atualizar o painel usa a última *release* do GitHub que não seja rascunho
+nem prévia. Crie uma com a etiqueta `vVERSAO` (por exemplo, `v0.6.0`) e anexe os três
+arquivos `painel-linux_VERSAO_*.deb` de `dist/`, sem mudar os nomes. O texto da release
+aparece no painel em **O que mudou**. Quem pode publicar ali pode instalar programas
+em todos os servidores com o painel, então proteja a conta.
+
 ## Desenvolver
 
-Precisa de Go 1.24 ou mais novo, sem outras dependências. O terminal usa o
+Precisa de Go 1.25 ou mais novo, sem outras dependências. O terminal usa o
 [xterm.js](https://xtermjs.org) (licença MIT), incluído em `web/vendor/`.
 
 ```sh

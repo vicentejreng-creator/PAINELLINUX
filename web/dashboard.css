@@ -1,6 +1,6 @@
 /* As duas cores de série foram conferidas para daltonismo e contraste nos dois temas. */
-:root{--s0:#00897b;--s1:#e0702a;--grid:#e3eaea;--axis:#b9c6c8}
-:root:not([data-theme=light]){--s0:#25a598;--s1:#e76624;--grid:#263639;--axis:#435a5e}
+:root{--s0:#1f78cf;--s1:#e0702a;--grid:#e3eaea;--axis:#b9c6c8}
+:root:not([data-theme=light]){--s0:#3f93e0;--s1:#e76624;--grid:#263639;--axis:#435a5e}
 .dash{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:28px}
 .dash header{margin-bottom:6px;flex-wrap:nowrap}.when{text-align:right;flex:none;gap:18px;flex-wrap:nowrap}
 .btn.slim{padding:5px 12px;font-size:.86rem}

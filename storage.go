@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -22,6 +23,16 @@ type storage struct {
 	allowLoop bool // só para testes
 	docker    *docker
 	jobs      *jobs
+	release   func(dir string) // fecha as conexões de rede às pastas do disco
+	backingUp func(dir string) bool
+	busy      func(project string) bool // o painel está mexendo neste aplicativo
+
+	state string                      // arquivo com o que se sabe das conexões
+	att   atomic.Pointer[attachState] // nunca alterado no lugar: quem grava troca, com mu travado
+	fails map[string]int
+
+	probeMu sync.Mutex
+	probes  map[string]*probe
 }
 
 // blk é um nó da árvore do lsblk.
@@ -198,18 +209,21 @@ type partView struct {
 }
 
 type diskView struct {
-	Name     string     `json:"name"`
-	Path     string     `json:"path"`
-	Model    string     `json:"model"`
-	Serial   string     `json:"serial"`
-	Size     uint64     `json:"size"`
-	Tran     string     `json:"tran"`
-	External bool       `json:"external"`
-	SSD      bool       `json:"ssd"`
-	RO       bool       `json:"ro"`
-	System   bool       `json:"system"`
-	Locked   string     `json:"locked"`
-	Parts    []partView `json:"parts"`
+	ID       string       `json:"id"`
+	Port     string       `json:"port"` // porta USB do servidor; igual nos HDs de uma baia
+	Name     string       `json:"name"`
+	Path     string       `json:"path"`
+	Model    string       `json:"model"`
+	Serial   string       `json:"serial"`
+	Size     uint64       `json:"size"`
+	Tran     string       `json:"tran"`
+	External bool         `json:"external"`
+	SSD      bool         `json:"ssd"`
+	RO       bool         `json:"ro"`
+	System   bool         `json:"system"`
+	Locked   string       `json:"locked"`
+	Content  contentState `json:"content"`
+	Parts    []partView   `json:"parts"`
 }
 
 func external(d *blk) bool { return str(d.Tran) == "usb" || d.RM || d.Hotplug && str(d.Tran) != "sata" }
@@ -233,7 +247,12 @@ func (s *storage) list(*http.Request) (any, error) {
 	for _, d := range disks {
 		v := diskView{Name: d.Name, Path: d.Path, Model: str(d.Model), Serial: str(d.Serial), Size: d.Size, Tran: str(d.Tran),
 			External: external(d), SSD: !d.Rota, RO: d.RO, Parts: []partView{}}
+		v.ID = d.identity()
+		v.Port, _ = d.usb()
 		v.System, v.Locked = protection(d, root, uuids)
+		if !v.System {
+			v.Content = s.content(d)
+		}
 		d.walk(func(n *blk) {
 			if len(n.Children) > 0 || n == d && str(n.Fstype) == "" && len(n.mounts()) == 0 {
 				return
@@ -378,6 +397,19 @@ func mountOpts(fs string) string {
 
 var reFolder = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$`)
 
+// twins diz se há mais de um volume com o mesmo UUID, como em um HD clonado.
+func twins(disks []*blk, uuid string) bool {
+	count := 0
+	for _, d := range disks {
+		d.walk(func(n *blk) {
+			if uuid != "" && str(n.UUID) == uuid {
+				count++
+			}
+		})
+	}
+	return count > 1
+}
+
 func (s *storage) mount(r *http.Request) (any, error) {
 	var in struct {
 		Part, UUID, Folder string
@@ -408,13 +440,29 @@ func (s *storage) mount(r *http.Request) (any, error) {
 	if dev, ok := mountedByUUID(disks)[in.UUID]; ok && in.UUID != "" {
 		return nil, bad("este sistema de arquivos já está montado em %s", dev)
 	}
+	if in.Auto && twins(disks, in.UUID) && fs != "btrfs" {
+		return nil, bad("há outro disco conectado com a mesma identificação, provavelmente uma cópia deste; monte sem a opção de montar sempre, ou desconecte o outro")
+	}
 	if err := s.mountAt(n, "/mnt/"+in.Folder, in.Auto); err != nil {
 		return nil, err
 	}
 	return map[string]string{"path": "/mnt/" + in.Folder}, nil
 }
 
+// dirFree recusa a pasta reservada para outro disco, mesmo que ele esteja desligado.
+func (s *storage) dirFree(dir, uuid string) error {
+	for _, l := range s.planned() {
+		if l.Dir == dir && l.UUID != uuid {
+			return bad("a pasta %s é de outro disco, que monta sozinho nela; escolha outro nome", dir)
+		}
+	}
+	return nil
+}
+
 func (s *storage) mountAt(n *blk, dir string, auto bool) error {
+	if err := s.dirFree(dir, str(n.UUID)); err != nil {
+		return err
+	}
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -515,18 +563,33 @@ func (s *storage) usedBy(dir string) []string {
 	return out
 }
 
-func (s *storage) unmountAll(n *blk) error {
+func (s *storage) canUnmount(n *blk) error {
 	var dirs []string
 	n.walk(func(x *blk) { dirs = append(dirs, x.mounts()...) })
 	for _, m := range dirs {
 		if !userMount(m) {
 			return &httpError{403, m + " é usado pelo sistema e não pode ser desmontado"}
 		}
+		if s.backingUp != nil && s.backingUp(m) {
+			return &httpError{409, "há um backup em andamento neste disco; espere terminar ou cancele em Backup"}
+		}
 		if u := s.usedBy(m); len(u) > 0 {
 			return &httpError{409, "pare antes os containers que usam este disco: " + strings.Join(u, ", ")}
 		}
 	}
+	return nil
+}
+
+func (s *storage) unmountAll(n *blk) error {
+	if err := s.canUnmount(n); err != nil {
+		return err
+	}
+	var dirs []string
+	n.walk(func(x *blk) { dirs = append(dirs, x.mounts()...) })
 	for _, m := range dirs {
+		if s.release != nil {
+			s.release(m)
+		}
 		if out, err := command("umount", m); err != nil {
 			if strings.Contains(out, "busy") {
 				return &httpError{409, "o disco está em uso por algum programa; feche os arquivos em " + m + " e tente de novo"}
@@ -539,46 +602,23 @@ func (s *storage) unmountAll(n *blk) error {
 }
 
 func (s *storage) unmount(r *http.Request) (any, error) {
-	var in struct{ Part string }
+	var in struct{ Part, UUID string }
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, n, _, err := s.find(in.Part)
+	d, n, _, err := s.find(in.Part)
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.unmountAll(n)
-}
-
-func (s *storage) eject(r *http.Request) (any, error) {
-	var in struct{ Disk string }
-	if err := decode(r, &in); err != nil {
+	if str(n.UUID) != in.UUID {
+		return nil, errDiskChanged
+	}
+	if err := s.unmountAll(n); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, n, disks, err := s.find(in.Disk)
-	if err != nil {
-		return nil, err
-	}
-	if d != n || str(d.Tran) != "usb" {
-		return nil, bad("só discos USB podem ser ejetados")
-	}
-	if _, why := protection(d, s.dockerRoot(), mountedByUUID(disks)); why != "" {
-		return nil, &httpError{403, "este disco não pode ser ejetado: " + why}
-	}
-	if err := s.unmountAll(d); err != nil {
-		return nil, err
-	}
-	syscall.Sync()
-	if _, err := command("udisksctl", "power-off", "--no-user-interaction", "-b", d.Path); err == nil {
-		return nil, nil
-	}
-	if err := os.WriteFile("/sys/block/"+d.Name+"/device/delete", []byte("1"), 0o200); err != nil {
-		return nil, fmt.Errorf("os volumes foram desmontados, mas não consegui desligar o disco: %w", err)
-	}
+	s.let(d, n)
 	return nil, nil
 }
 
@@ -646,11 +686,28 @@ func holdAutomount(disk string) (release func()) {
 	}
 }
 
+// newDir confere se o disco d, depois de formatado, vai poder ser montado em dir.
+func (s *storage) newDir(dir string, d *blk) error {
+	own, uuids := false, map[string]bool{}
+	d.walk(func(n *blk) {
+		own = own || slices.Contains(n.mounts(), dir)
+		uuids[str(n.UUID)] = true
+	})
+	for _, l := range s.planned() {
+		if l.Dir == dir && !uuids[l.UUID] {
+			return bad("a pasta %s é de outro disco; escolha outro nome", dir)
+		}
+	}
+	if es, err := os.ReadDir(dir); !own && (err == nil && len(es) > 0 || err != nil && !errors.Is(err, os.ErrNotExist)) {
+		return bad("já existe algo em %s; escolha outro nome", dir)
+	}
+	return nil
+}
+
 func (s *storage) format(r *http.Request) (any, error) {
 	var in struct {
-		Disk, Confirm, Fs, Label, Serial string
-		Size                             uint64
-		Mount                            bool
+		Disk, ID, Confirm, Fs, Label string
+		Mount                        bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -684,9 +741,18 @@ func (s *storage) format(r *http.Request) (any, error) {
 	if d != n {
 		return nil, bad("só é possível formatar o disco inteiro")
 	}
-	// Nomes como sdb podem mudar de dono ao reconectar um USB.
-	if d.Size != in.Size || str(d.Serial) != in.Serial {
-		return nil, &httpError{409, "o disco mudou desde que a tela foi carregada; atualize e confira de novo"}
+	// Nomes como sdb mudam de dono ao reconectar um USB, e os HDs de uma baia
+	// podem ter o mesmo tamanho e o mesmo número de série.
+	if d.identity() != in.ID {
+		return nil, errDiskChanged
+	}
+	if err := s.formattable(d); err != nil {
+		return nil, err
+	}
+	if in.Mount { // antes de apagar, e não depois
+		if err := s.newDir("/mnt/"+in.Label, d); err != nil {
+			return nil, err
+		}
 	}
 	if _, why := protection(d, s.dockerRoot(), mountedByUUID(disks)); why != "" {
 		return nil, &httpError{403, "disco protegido: " + why}
@@ -734,6 +800,7 @@ func (s *storage) doFormat(j *job, d *blk, fs, label string, mount bool) error {
 	}); err != nil {
 		return err
 	}
+	at := attachment(d.Name)
 	for _, p := range append(parts, d.Path) {
 		if err := j.run("wipefs", "-a", p); err != nil {
 			return err
@@ -750,7 +817,7 @@ func (s *storage) doFormat(j *job, d *blk, fs, label string, mount bool) error {
 	_, _ = command("udevadm", "settle", "--timeout=10")
 	var part *blk
 	for range 20 {
-		if nd, _, _, err := s.find(d.Name); err == nil && len(nd.Children) == 1 {
+		if nd, _, _, err := s.find(d.Name); err == nil && attachment(d.Name) == at && len(nd.Children) == 1 {
 			if _, err := os.Stat(nd.Children[0].Path); err == nil {
 				part = nd.Children[0]
 				break
@@ -774,7 +841,7 @@ func (s *storage) doFormat(j *job, d *blk, fs, label string, mount bool) error {
 		return nil
 	}
 	for range 20 {
-		if _, n, _, err := s.find(part.Name); err == nil && str(n.UUID) != "" && str(n.Fstype) == fs {
+		if _, n, _, err := s.find(part.Name); err == nil && attachment(d.Name) == at && str(n.UUID) != "" && str(n.Fstype) == fs {
 			dir := "/mnt/" + label
 			if len(n.mounts()) > 0 {
 				j.logf("O sistema já montou o disco em %s", n.mounts()[0])
@@ -802,11 +869,15 @@ type smartView struct {
 	Pending   int64  `json:"pending"`
 	WearUsed  int    `json:"wear"`
 	Message   string `json:"message"`
+	Serial    string `json:"serial"` // do próprio HD; o que a baia informa pode ser o dela
+	Model     string `json:"model"`
 }
 
 func parseSmart(b []byte) smartView {
 	var v struct {
 		Status *struct{ Passed bool } `json:"smart_status"`
+		Serial string                 `json:"serial_number"`
+		Model  string                 `json:"model_name"`
 		Temp   struct{ Current int }  `json:"temperature"`
 		Power  struct{ Hours int }    `json:"power_on_time"`
 		Attrs  struct {
@@ -822,7 +893,7 @@ func parseSmart(b []byte) smartView {
 	if json.Unmarshal(b, &v) != nil || v.Status == nil {
 		return smartView{Message: "Este disco não informa dados de saúde. Isso é comum em pen drives e em alguns adaptadores USB."}
 	}
-	out := smartView{Supported: true, Passed: v.Status.Passed, Temp: v.Temp.Current, Hours: v.Power.Hours, WearUsed: v.Nvme.Used}
+	out := smartView{Supported: true, Passed: v.Status.Passed, Temp: v.Temp.Current, Hours: v.Power.Hours, WearUsed: v.Nvme.Used, Serial: v.Serial, Model: v.Model}
 	for _, a := range v.Attrs.Table {
 		switch a.ID {
 		case 5:
@@ -845,14 +916,6 @@ func (s *storage) smart(r *http.Request) (any, error) {
 	if _, err := exec.LookPath("smartctl"); err != nil {
 		return smartView{Message: "Instale o pacote smartmontools para ver a saúde do disco."}, nil
 	}
-	// O código de saída do smartctl é um mapa de bits de avisos; vale o JSON.
-	out, _ := exec.Command("smartctl", "-j", "-H", "-A", d.Path).Output()
-	v := parseSmart(out)
-	if !v.Supported && str(d.Tran) == "usb" {
-		out, _ = exec.Command("smartctl", "-j", "-H", "-A", "-d", "sat", d.Path).Output()
-		if w := parseSmart(out); w.Supported {
-			v = w
-		}
-	}
+	v, _ := readSmart(d, false)
 	return v, nil
 }

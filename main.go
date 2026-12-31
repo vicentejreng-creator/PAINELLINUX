@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,9 @@ var webFS embed.FS
 
 var version = "dev"
 
+// runID muda a cada início do painel: é como a tela sabe que ele voltou.
+var runID = rand.Text()
+
 type server struct {
 	auth      *auth
 	terminals *terminals
@@ -36,6 +40,12 @@ type server struct {
 	system    *system
 	files     *files
 	ports     *ports
+	shares    *shares
+	accounts  *accounts
+	alerts    *alerts
+	updates   *updates
+	power     *power
+	backup    *backup
 }
 
 func env(key, def string) string {
@@ -91,15 +101,34 @@ func main() {
 	s := &server{auth: newAuth(), terminals: newTerminals(), docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
 	s.apps = &apps{dir: filepath.Join(dataDir, "apps"), jobs: s.jobs, docker: s.docker, busy: map[string]bool{}}
 	s.catalog = newCatalog(filepath.Join(dataDir, "catalog.json"), env("PAINEL_CATALOG_URL", defaultCatalogURL))
-	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
+	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs, state: filepath.Join(dataDir, "discos.json"), busy: s.apps.working}
 
 	s.files = newFiles(s.auth.user, s.jobs)
+	s.shares = newShares(dataDir, s.files, s.jobs)
+	s.storage.release = s.shares.release
+	s.accounts = &accounts{auth: s.auth, docker: s.docker}
+
+	s.alerts = newAlerts(dataDir, func() string { return s.system.snapshot().Hostname })
+	go s.alerts.run()
+	newWatcher(s.alerts, s.storage, s.apps, s.docker).run()
+
+	s.updates = newUpdates(dataDir, env("PAINEL_UPDATE_URL", defaultUpdateURL), s.jobs, newAppUpdates(s.apps))
+	s.power = newPower(s.jobs, s.updates)
+	s.updates.power = s.power
+	s.apps.changed = s.updates.apps.again
+	s.backup = newBackup(dataDir, s.apps, s.docker, s.storage, s.jobs)
+	s.storage.backingUp = s.backup.uses
+	s.backup.notify = s.alerts.notify
+	go s.storage.follow()
+	s.backup.updating = func() bool { return s.updates.task().State == "running" }
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
 	if err := s.ports.open(env("PAINEL_ADDR", ":"+strconv.Itoa(defaultPort))); err != nil {
 		log.Fatal(err)
 	}
+	go s.updates.loop()
+	go s.backup.loop()
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
@@ -199,7 +228,7 @@ func (s *server) routes() http.Handler {
 	priv := func(p string, need access, h handler) { guard(p, need, wrap(h)) }
 
 	open("GET /api/status", func(*http.Request) (any, error) {
-		return map[string]any{"version": version}, nil
+		return map[string]any{"version": version, "run": runID}, nil
 	})
 	open("POST /api/login", s.auth.login)
 	priv("POST /api/logout", anyUser, s.auth.logout)
@@ -251,20 +280,71 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/storage/automount", adminUser, s.storage.automount)
 	priv("POST /api/storage/format", adminUser, s.storage.format)
 	priv("POST /api/storage/eject", adminUser, s.storage.eject)
+	priv("POST /api/storage/rescan", adminUser, s.storage.rescan)
+	priv("GET /api/storage/absent", anyUser, s.storage.absentView)
+	priv("POST /api/storage/forget", adminUser, s.storage.forget)
 
 	priv("GET /api/files/places", anyUser, s.files.places)
 	priv("GET /api/files", anyUser, s.files.list)
+	priv("GET /api/files/entry", anyUser, s.files.entry)
+	priv("GET /api/files/usage", anyUser, s.files.usage)
 	priv("GET /api/files/text", anyUser, s.files.text)
 	priv("POST /api/files/mkdir", anyUser, s.files.change("mkdir"))
 	priv("POST /api/files/rename", anyUser, s.files.change("rename"))
 	priv("POST /api/files/chmod", anyUser, s.files.change("chmod"))
 	priv("POST /api/files/transfer", anyUser, s.files.transfer)
 	priv("POST /api/files/delete", anyUser, s.files.remove)
+	priv("GET /api/files/trash", anyUser, s.files.trash)
+	priv("POST /api/files/trash/restore", anyUser, s.files.trashJob("trash-restore", "Restaurar da lixeira"))
+	priv("POST /api/files/trash/purge", anyUser, s.files.trashJob("trash-purge", "Excluir de vez"))
+	guard("GET /api/files/search", anyUser, s.files.search)
+	priv("POST /api/files/unzip", anyUser, s.files.unzip)
 	priv("POST /api/files/ticket", anyUser, s.files.ticket)
 	guard("PUT /api/files/content", anyUser, s.files.upload)
 	// Links, imagens e vídeos não enviam o token: aqui vale o ticket, que só
 	// quem tem sessão consegue e que confere a sessão de novo a cada uso.
 	mux.HandleFunc("GET /api/files/raw/{ticket}/{name}", s.files.raw)
+
+	priv("POST /api/password", anyUser, s.accounts.change)
+	priv("GET /api/users", adminUser, s.accounts.list)
+	priv("POST /api/users", adminUser, s.accounts.create)
+	priv("POST /api/users/{name}/password", adminUser, s.accounts.reset)
+
+	priv("GET /api/shares", adminUser, s.shares.list)
+	priv("GET /api/shares/options", adminUser, s.shares.options)
+	priv("POST /api/shares/install", adminUser, s.shares.install)
+	priv("POST /api/shares", adminUser, s.shares.save)
+	priv("DELETE /api/shares/{name}", adminUser, s.shares.remove)
+
+	priv("GET /api/alerts", adminUser, s.alerts.view)
+	priv("PUT /api/alerts", adminUser, s.alerts.set)
+	priv("POST /api/alerts/telegram/start", adminUser, s.alerts.telegramStart)
+	priv("GET /api/alerts/telegram/chats", adminUser, s.alerts.telegramChats)
+	priv("POST /api/alerts/telegram", adminUser, s.alerts.telegramFinish)
+	priv("POST /api/alerts/email", adminUser, s.alerts.emailSave)
+	priv("POST /api/alerts/{channel}/test", adminUser, s.alerts.test)
+	priv("DELETE /api/alerts/{channel}", adminUser, s.alerts.disconnect)
+
+	priv("GET /api/power", adminUser, s.power.state)
+	priv("POST /api/power", adminUser, s.power.set)
+	priv("DELETE /api/power", adminUser, s.power.cancel)
+
+	priv("GET /api/updates", adminUser, s.updates.state)
+	priv("POST /api/updates/check", adminUser, s.updates.check)
+	priv("GET /api/updates/task", adminUser, s.updates.taskLog)
+	priv("POST /api/updates/panel", adminUser, s.updates.updatePanel)
+	priv("POST /api/updates/system", adminUser, s.updates.updateSystem)
+	priv("GET /api/updates/apps", dockerUser, s.updates.apps.state)
+	priv("POST /api/updates/apps", dockerUser, s.updates.apps.check)
+
+	priv("GET /api/backup", adminUser, s.backup.status)
+	priv("PUT /api/backup", adminUser, s.backup.save)
+	priv("GET /api/backup/apps", adminUser, s.backup.listApps)
+	priv("POST /api/backup/run", adminUser, s.backup.runNow)
+	priv("DELETE /api/backup/run", adminUser, s.backup.stop)
+	priv("GET /api/backup/versions", adminUser, s.backup.versions)
+	priv("GET /api/backup/browse", adminUser, s.backup.browse)
+	priv("POST /api/backup/restore", adminUser, s.backup.restore)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})
