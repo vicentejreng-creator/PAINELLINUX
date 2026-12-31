@@ -38,6 +38,7 @@ type server struct {
 	ports     *ports
 	shares    *shares
 	accounts  *accounts
+	alerts    *alerts
 }
 
 func env(key, def string) string {
@@ -99,6 +100,10 @@ func main() {
 	s.shares = newShares(dataDir, s.files, s.jobs)
 	s.storage.release = s.shares.release
 	s.accounts = &accounts{auth: s.auth, docker: s.docker}
+
+	s.alerts = newAlerts(dataDir, func() string { return s.system.snapshot().Hostname })
+	go s.alerts.run()
+	newWatcher(s.alerts, s.storage, s.apps, s.docker).run()
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
@@ -288,6 +293,15 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/shares/install", adminUser, s.shares.install)
 	priv("POST /api/shares", adminUser, s.shares.save)
 	priv("DELETE /api/shares/{name}", adminUser, s.shares.remove)
+
+	priv("GET /api/alerts", adminUser, s.alerts.view)
+	priv("PUT /api/alerts", adminUser, s.alerts.set)
+	priv("POST /api/alerts/telegram/start", adminUser, s.alerts.telegramStart)
+	priv("GET /api/alerts/telegram/chats", adminUser, s.alerts.telegramChats)
+	priv("POST /api/alerts/telegram", adminUser, s.alerts.telegramFinish)
+	priv("POST /api/alerts/email", adminUser, s.alerts.emailSave)
+	priv("POST /api/alerts/{channel}/test", adminUser, s.alerts.test)
+	priv("DELETE /api/alerts/{channel}", adminUser, s.alerts.disconnect)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})

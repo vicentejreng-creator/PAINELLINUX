@@ -80,6 +80,18 @@ func (a *apps) unlock(name string) {
 	a.mu.Unlock()
 }
 
+// working diz se o painel está instalando, atualizando ou parando o aplicativo.
+func (a *apps) working(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.busy[name]
+}
+
+func (a *apps) any() bool {
+	entries, _ := os.ReadDir(a.dir)
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.IsDir() && a.exists(e.Name()) })
+}
+
 func (a *apps) compose(j *job, name string, args ...string) error {
 	return j.run("docker", append([]string{"compose", "-p", name, "-f", a.path(name, "docker-compose.yml")}, args...)...)
 }

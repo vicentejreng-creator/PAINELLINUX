@@ -13,6 +13,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
+- **Avisos no celular:** mensagem por Telegram ou e-mail quando um disco enche ou dá sinais de defeito, ou quando um aplicativo para sozinho.
 
 ## Instalar
 
@@ -72,6 +73,17 @@ no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
 - Enquanto existir uma pasta pública, um Windows sem conta neste servidor entra como convidado, e pode recusar as outras pastas sem pedir a senha. Nesse caso, use **Mapear unidade de rede** com credenciais diferentes.
 - O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
 - Não abra a porta 445 na internet.
+
+## Avisos no celular
+
+Em **Ajustes**, **Avisos no celular** (só administradores), conecte o Telegram ou um
+e-mail, escolha o que quer receber e use **Testar**. A tela explica cada passo.
+
+- O espaço dos discos é conferido a cada 5 minutos, a saúde a cada hora (sem acordar um disco em repouso) e os aplicativos a cada 30 segundos.
+- Cada problema gera um aviso, e outro quando se resolve ou piora. Um aplicativo que alguém parou não gera aviso.
+- Sem internet, as mensagens esperam por até 3 dias.
+- O código do robô e a senha do e-mail ficam em `/var/lib/painel-linux/alerts.json`, que só o root lê, e nunca voltam para a tela. O e-mail só é enviado por conexão protegida.
+- As mensagens passam pelo Telegram ou pelo seu provedor de e-mail e levam o nome do servidor, dos discos e dos aplicativos.
 
 ## Usuários e permissões
 
