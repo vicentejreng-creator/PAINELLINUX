@@ -22,6 +22,7 @@ type storage struct {
 	allowLoop bool // só para testes
 	docker    *docker
 	jobs      *jobs
+	release   func(dir string) // fecha as conexões de rede às pastas do disco
 }
 
 // blk é um nó da árvore do lsblk.
@@ -527,6 +528,9 @@ func (s *storage) unmountAll(n *blk) error {
 		}
 	}
 	for _, m := range dirs {
+		if s.release != nil {
+			s.release(m)
+		}
 		if out, err := command("umount", m); err != nil {
 			if strings.Contains(out, "busy") {
 				return &httpError{409, "o disco está em uso por algum programa; feche os arquivos em " + m + " e tente de novo"}

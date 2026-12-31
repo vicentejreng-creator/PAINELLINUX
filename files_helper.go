@@ -181,6 +181,22 @@ func runFileOp(q fileReq, in io.Reader, out io.Writer) (any, *os.File, error) {
 		if st, err = os.Stat(q.Path); err == nil {
 			v = map[string]bool{"dir": st.IsDir()}
 		}
+	case "entry":
+		var st fs.FileInfo
+		if st, err = os.Lstat(q.Path); err == nil {
+			v = newNames().entry(q.Path, st)
+		}
+	case "usage":
+		v, err = measure(q.Path, 20*time.Second)
+	case "access":
+		switch {
+		case syscall.Access(q.Path, 7) == nil:
+			v = "write"
+		case syscall.Access(q.Path, 5) == nil:
+			v = "read"
+		default:
+			v = "none"
+		}
 	case "text":
 		v, err = readText(q.Path)
 	case "write":
@@ -263,53 +279,112 @@ func (c nameCache) get(id uint32, look func(string) (string, error)) string {
 	return c[id]
 }
 
+// names guarda os nomes de usuários e grupos já consultados.
+type names struct{ users, groups nameCache }
+
+func newNames() names { return names{nameCache{}, nameCache{}} }
+
+func (n names) entry(p string, st fs.FileInfo) fileEntry {
+	me := uint32(os.Geteuid())
+	e := fileEntry{Name: filepath.Base(p), Type: "other", Size: st.Size(), MTime: st.ModTime().UnixMilli(), Mode: uint32(st.Mode().Perm())}
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		e.Owner = n.users.get(s.Uid, func(id string) (string, error) {
+			u, err := user.LookupId(id)
+			if err != nil {
+				return "", err
+			}
+			return u.Username, nil
+		})
+		e.Group = n.groups.get(s.Gid, func(id string) (string, error) {
+			g, err := user.LookupGroupId(id)
+			if err != nil {
+				return "", err
+			}
+			return g.Name, nil
+		})
+		e.Mine = me == 0 || me == s.Uid
+	}
+	if st.Mode()&fs.ModeSymlink != 0 {
+		e.Link, _ = os.Readlink(p)
+		e.Mine = false
+		if t, err := os.Stat(p); err == nil {
+			st = t
+			e.Size = t.Size()
+		}
+	}
+	if st.IsDir() {
+		e.Type, e.Size = "dir", 0
+	} else if st.Mode().IsRegular() {
+		e.Type = "file"
+	}
+	return e
+}
+
 func listDir(dir string) (any, error) {
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	users, groups := nameCache{}, nameCache{}
-	me := uint32(os.Geteuid())
+	n := newNames()
 	out := make([]fileEntry, 0, len(des))
 	for _, de := range des {
 		st, err := de.Info()
 		if err != nil {
 			continue // apagado enquanto a pasta era lida
 		}
-		e := fileEntry{Name: de.Name(), Type: "other", Size: st.Size(), MTime: st.ModTime().UnixMilli(), Mode: uint32(st.Mode().Perm())}
-		if s, ok := st.Sys().(*syscall.Stat_t); ok {
-			e.Owner = users.get(s.Uid, func(id string) (string, error) {
-				u, err := user.LookupId(id)
-				if err != nil {
-					return "", err
-				}
-				return u.Username, nil
-			})
-			e.Group = groups.get(s.Gid, func(id string) (string, error) {
-				g, err := user.LookupGroupId(id)
-				if err != nil {
-					return "", err
-				}
-				return g.Name, nil
-			})
-			e.Mine = me == 0 || me == s.Uid
-		}
-		if st.Mode()&fs.ModeSymlink != 0 {
-			e.Link, _ = os.Readlink(filepath.Join(dir, e.Name))
-			e.Mine = false
-			if t, err := os.Stat(filepath.Join(dir, e.Name)); err == nil {
-				st = t
-				e.Size = t.Size()
-			}
-		}
-		if st.IsDir() {
-			e.Type, e.Size = "dir", 0
-		} else if st.Mode().IsRegular() {
-			e.Type = "file"
-		}
-		out = append(out, e)
+		out = append(out, n.entry(filepath.Join(dir, de.Name()), st))
 	}
 	return map[string]any{"path": dir, "writable": syscall.Access(dir, 3) == nil, "entries": out}, nil
+}
+
+type fileUsage struct {
+	Bytes   int64  `json:"bytes"`
+	Files   int    `json:"files"`
+	Dirs    int    `json:"dirs"`
+	Denied  int    `json:"denied"`  // pastas que o usuário não pode ler
+	Partial bool   `json:"partial"` // passou do tempo: há mais do que foi contado
+	Total   uint64 `json:"total"`   // disco onde o item está
+	Free    uint64 `json:"free"`
+}
+
+// measure soma o conteúdo de uma pasta, sem entrar em outros discos montados
+// dentro dela. O limite evita ocupar um disco grande por muito tempo.
+func measure(root string, limit time.Duration) (any, error) {
+	st, err := os.Lstat(root)
+	if err != nil {
+		return nil, err
+	}
+	dev := func(i fs.FileInfo) uint64 { return uint64(i.Sys().(*syscall.Stat_t).Dev) }
+	var u fileUsage
+	u.Total, _, u.Free = usage(root)
+	end := time.Now().Add(limit)
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if time.Now().After(end) {
+			u.Partial = true
+			return fs.SkipAll
+		}
+		if err != nil {
+			u.Denied++
+			return nil
+		}
+		i, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		switch {
+		case d.IsDir() && dev(i) != dev(st):
+			return fs.SkipDir
+		case d.IsDir() && p != root:
+			u.Dirs++
+		case !d.IsDir():
+			u.Files++
+			if i.Mode().IsRegular() {
+				u.Bytes += i.Size()
+			}
+		}
+		return nil
+	})
+	return u, err
 }
 
 // openRegular só abre arquivos comuns: um FIFO ou dispositivo travaria a leitura.

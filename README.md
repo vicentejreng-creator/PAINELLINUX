@@ -9,7 +9,8 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Início:** aplicativos instalados e uma faixa com processador, memória, disco e rede. **Ver detalhes** abre o dashboard completo: processador (total e por núcleo, temperatura e carga), memória, espaço em disco, rede e atividade dos discos, com gráficos dos últimos 15 minutos.
 - **Loja:** mais de 40 aplicativos prontos (Jellyfin, Immich, Nextcloud, Home Assistant, DDNS e outros) ou o seu próprio `docker-compose.yml`. A lista vem deste repositório e cresce sem atualizar o painel.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
-- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador.
+- **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
+- **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
@@ -51,6 +52,20 @@ porta antiga.
 Se outro programa ocupar a porta escolhida, o painel abre na 8088 (ou na próxima
 livre) e avisa em Ajustes. O Nginx Proxy Manager precisa da porta 80: antes de
 instalá-lo, mude a do painel.
+
+## Compartilhar pastas na rede
+
+Em **Arquivos**, clique com o botão direito na pasta e escolha **Compartilhar na
+rede** (só administradores). Na primeira vez, o painel instala o Samba. Depois, abra
+no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
+
+- Cada pessoa entra com o usuário do Linux e uma **senha de rede**, criada ao compartilhar. Ela é separada da senha do Linux: trocar ou bloquear uma não muda a outra. Para retirar a senha de rede de alguém: `sudo smbpasswd -x USUARIO`.
+- As permissões do Linux continuam valendo: quem só pode ler a pasta no servidor também só lê pela rede.
+- Escolha **Somente leitura** para as pessoas verem e copiarem sem alterar nada.
+- Uma **pasta pública** abre para qualquer pessoa da rede, sem senha, e todas agem como o dono da pasta. O Windows 11 atual bloqueia acesso sem senha: nele, use o usuário `publico` e a senha mostrada pelo painel. Essa conta só serve para pastas públicas e some quando a última deixa de ser compartilhada.
+- Enquanto existir uma pasta pública, um Windows sem conta neste servidor entra como convidado, e pode recusar as outras pastas sem pedir a senha. Nesse caso, use **Mapear unidade de rede** com credenciais diferentes.
+- O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
+- Não abra a porta 445 na internet.
 
 ## Usuários e permissões
 

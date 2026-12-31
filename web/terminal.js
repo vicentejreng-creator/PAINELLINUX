@@ -17,7 +17,9 @@ export async function terminalView({ h, btn, headers, expired }) {
   }
   term = new Terminal({
     cursorBlink: true, fontSize: 14, scrollback: 5000, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
-    theme: { background: '#0d1719', foreground: '#d5e3e3', cursor: '#4fbdb3', cursorAccent: '#0d1719', selectionBackground: '#2f5a5e' },
+    theme: { background: '#0d1719', foreground: '#d6e1ec', cursor: '#6cb2f7', cursorAccent: '#0d1719', selectionBackground: '#2b5580',
+      // Azul no lugar do verde padrão, que aparece no nome do usuário e em alguns comandos.
+      green: '#3f9be8', brightGreen: '#8fd0ff' },
   });
   fit = new FitAddon(); term.loadAddon(fit);
   const post = (path, body) => fetch(`/api/terminal/${id}/${path}`, { method: 'POST', headers: headers(), body });
