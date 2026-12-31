@@ -67,7 +67,7 @@ function versions(b, c) {
         s.versions.length > shown.length && h('div', { class: 'item' }, btn(`Mostrar as outras ${s.versions.length - shown.length}`, () => { showAll = true; refresh(); }))));
   });
   return h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Versões para restaurar'), pick),
-    setsError ? h('p', { class: 'note bad' }, setsError) : list.length ? list : h('div', { class: 'card empty muted' }, c.disk ? 'As cópias aparecem aqui depois do primeiro backup.' : 'Nenhuma cópia neste disco.'));
+    setsError ? h('p', { class: 'note bad' }, setsError) : list.length ? list : h('div', { class: 'card empty muted' }, !c.disk ? 'Nenhuma cópia neste disco.' : b.disks.some((d) => d.uuid === c.disk) ? 'As cópias aparecem aqui depois do primeiro backup.' : 'Ligue o disco de backup para ver as cópias guardadas nele.'));
 }
 
 // ---- restaurar ----
