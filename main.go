@@ -46,6 +46,7 @@ type server struct {
 	updates   *updates
 	power     *power
 	backup    *backup
+	network   *network
 }
 
 func env(key, def string) string {
@@ -106,6 +107,9 @@ func main() {
 	s.files = newFiles(s.auth.user, s.jobs)
 	s.shares = newShares(dataDir, s.files, s.jobs)
 	s.storage.release = s.shares.release
+	s.network = newNetwork(dataDir, s.storage, s.jobs)
+	s.storage.network = s.network
+	s.files.down = s.network.down
 	s.accounts = &accounts{auth: s.auth, docker: s.docker}
 
 	s.alerts = newAlerts(dataDir, func() string { return s.system.snapshot().Hostname })
@@ -119,7 +123,9 @@ func main() {
 	s.backup = newBackup(dataDir, s.apps, s.docker, s.storage, s.jobs)
 	s.storage.backingUp = s.backup.uses
 	s.backup.notify = s.alerts.notify
+	s.backup.network = s.network
 	go s.storage.follow()
+	go s.network.follow()
 	s.backup.updating = func() bool { return s.updates.task().State == "running" }
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
@@ -315,6 +321,23 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/shares/install", adminUser, s.shares.install)
 	priv("POST /api/shares", adminUser, s.shares.save)
 	priv("DELETE /api/shares/{name}", adminUser, s.shares.remove)
+
+	priv("GET /api/network", adminUser, s.network.view)
+	priv("POST /api/network/install", adminUser, s.network.install)
+	priv("POST /api/network/shares", adminUser, s.network.browse)
+	priv("POST /api/network", adminUser, func(r *http.Request) (any, error) {
+		var in netReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		u := s.auth.user(r)
+		if u == nil {
+			return nil, &httpError{401, "sessão expirada, entre novamente"}
+		}
+		return s.network.put(u.Name, in)
+	})
+	priv("POST /api/network/{id}/connect", adminUser, s.network.retry)
+	priv("DELETE /api/network/{id}", adminUser, s.network.remove)
 
 	priv("GET /api/alerts", adminUser, s.alerts.view)
 	priv("PUT /api/alerts", adminUser, s.alerts.set)

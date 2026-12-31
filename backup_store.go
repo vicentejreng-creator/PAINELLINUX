@@ -29,6 +29,7 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -266,6 +267,9 @@ func (s *bkSet) entries(id string, root int, fn func(*bkEntry) error) error {
 
 // ---- nomes no disco ----
 
+// reDevice são os nomes que o Windows reserva para aparelhos, com qualquer extensão.
+var reDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$`)
+
 // safeName troca o que o Windows, o NTFS e o exFAT não aceitam em nomes.
 func safeName(n string) string {
 	var b strings.Builder
@@ -282,6 +286,9 @@ func safeName(n string) string {
 	}
 	if b.Len() > 240 && b.String() != n || len(n) > 255 {
 		return shortName(n)
+	}
+	if reDevice.MatchString(b.String()) {
+		return fmt.Sprintf("%%%02X%s", n[0], b.String()[1:])
 	}
 	return b.String()
 }
@@ -342,6 +349,10 @@ func (e *diskErr) Error() string {
 		return "o disco de backup está bloqueado para gravação; se ele foi usado no Windows, conecte-o lá e use \"Remover hardware com segurança\""
 	case errors.Is(e.err, syscall.EIO), errors.Is(e.err, syscall.ENODEV), errors.Is(e.err, syscall.ENXIO), errors.Is(e.err, syscall.ENOTCONN):
 		return "o disco de backup parou de responder; ele foi desconectado ou está com defeito"
+	case netDown(e.err):
+		return "a unidade de rede do backup parou de responder; confira se o outro computador está ligado"
+	case errors.Is(e.err, fs.ErrPermission):
+		return "não há permissão para gravar no destino do backup; numa unidade de rede, a conta usada precisa poder alterar os arquivos"
 	}
 	return "não consegui gravar no disco de backup: " + e.err.Error()
 }
@@ -714,6 +725,9 @@ func (t *bkTree) abs(rel string) string { return filepath.Join(t.root.Path, rel)
 
 // lost trata o que existe mas não pôde ser lido: avisa e mantém a cópia anterior.
 func (t *bkTree) lost(rel string, why error) error {
+	if netDown(why) { // cada arquivo esperaria a rede, e nada seria copiado
+		return fmt.Errorf("o computador da pasta %s parou de responder durante a cópia", t.root.Path)
+	}
 	t.warn("%s não foi copiado: %s", t.abs(rel), reason(why))
 	for _, p := range slices.Sorted(maps.Keys(t.old)) {
 		e := t.old[p]

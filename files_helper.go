@@ -49,6 +49,7 @@ type fileReq struct {
 	Forever  bool     `json:"forever,omitempty"` // excluir sem passar pela lixeira
 	All      bool     `json:"all,omitempty"`     // a lixeira inteira
 	Hidden   bool     `json:"hidden,omitempty"`
+	Down     []string `json:"down,omitempty"` // unidades de rede que não respondem
 }
 
 type fileRes struct {
@@ -92,6 +93,8 @@ func fileError(err error) *httpError {
 		return &httpError{409, "já existe" + name}
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return &httpError{507, "não há espaço livre no disco"}
+	case netDown(err):
+		return &httpError{502, "a unidade de rede não está respondendo; confira se o outro computador está ligado"}
 	case errors.Is(err, syscall.EROFS):
 		return &httpError{403, "este disco está somente para leitura"}
 	case errors.Is(err, syscall.ENOTDIR):
@@ -157,6 +160,7 @@ func helperMain() {
 
 func runFileOp(q fileReq, in io.Reader, out io.Writer) (any, *os.File, error) {
 	var err error
+	downMounts = q.Down
 	if q.Path != "" {
 		if q.Path, err = cleanPath(q.Path); err != nil {
 			return nil, nil, err
@@ -257,6 +261,14 @@ func mountPoints() [][2]string {
 	return out
 }
 
+// downMounts são as unidades de rede sem resposta. Olhar dentro delas prenderia a
+// lista de lugares, a lixeira e a busca por vários segundos.
+var downMounts []string
+
+func liveMounts() [][2]string {
+	return slices.DeleteFunc(mountPoints(), func(m [2]string) bool { return slices.Contains(downMounts, m[0]) })
+}
+
 func places(home string) []map[string]string {
 	can := func(p string) bool {
 		st, err := os.Stat(p)
@@ -273,10 +285,14 @@ func places(home string) []map[string]string {
 	}
 	add("Sistema", "/", "disk")
 	add("Aplicativos", "/srv/painel", "box")
-	for _, m := range mountPoints() {
+	for _, m := range liveMounts() {
+		icon := "disk"
+		if strings.HasPrefix(m[1], "//") {
+			icon = "net"
+		}
 		for _, base := range []string{"/mnt/", "/media/", "/srv/"} {
 			if strings.HasPrefix(m[0], base) {
-				add(filepath.Base(m[0]), m[0], "disk")
+				add(filepath.Base(m[0]), m[0], icon)
 			}
 		}
 	}

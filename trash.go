@@ -153,8 +153,8 @@ func (t trashDir) own() error {
 	}
 	var disk syscall.Statfs_t
 	_ = syscall.Statfs(t.dir, &disk)
-	// vfat, exFAT, NTFS (fuse e do kernel) não guardam donos.
-	ownerless := slices.Contains([]int64{0x4d44, 0x2011bab0, 0x65735546, 0x7366746e, 0x5346544e}, int64(disk.Type))
+	// vfat, exFAT, NTFS (fuse e do kernel) e unidades de rede não guardam donos.
+	ownerless := slices.Contains([]uint32{0x4d44, 0x2011bab0, 0x65735546, 0x7366746e, 0x5346544e, 0xff534d42, 0xfe534d42}, uint32(disk.Type))
 	if !st.IsDir() || (!ownerless && st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid())) {
 		return bad("a pasta %s não pertence a este usuário", t.dir)
 	}
@@ -345,7 +345,7 @@ func trashes(home string) []trashDir {
 	if t, ok := homeTrash(home); ok {
 		add(t)
 	}
-	for _, m := range mountPoints() {
+	for _, m := range liveMounts() {
 		add(topTrash(m[0]))
 	}
 	return out

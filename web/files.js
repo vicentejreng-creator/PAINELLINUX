@@ -1,6 +1,7 @@
 // Gerenciador de arquivos. O servidor age com o usuário do Linux que está
 // logado, então a tela só mostra os erros de permissão que ele devolver.
 import { h, icon, btn, iconBtn, size, meter, toast, api, get, post, modal, confirmar, field, check, follow, head, refresh, getToken } from './app.js';
+import { networkDialog, networkUnits, mapDrive, removeUnit } from './network.js';
 
 const KINDS = {
   image: ['image', '#0a7cc4', 'png jpg jpeg gif webp avif bmp ico svg'], video: ['film', '#d6456b', 'mp4 m4v webm ogv mov mkv'], audio: ['music', '#7c4dbe', 'mp3 ogg oga opus wav flac m4a aac'],
@@ -11,7 +12,7 @@ const KIND = new Map(Object.entries(KINDS).flatMap(([k, v]) => v[2].split(' ').m
 const kindOf = (e) => (e.type === 'dir' ? 'dir' : e.type !== 'file' ? 'other' : KIND.get(e.name.toLowerCase().split('.').pop()) || 'other');
 const LOOK = (k) => (k === 'dir' ? ['folder', 'var(--accent)'] : KINDS[k] || ['file', '#56696c']);
 
-let shares = [], account = '';
+let shares = [], units = [], account = '';
 let places = null, home = '/', isAdmin = false, admin = false, who = null;
 let cur = null, writable = false, entries = [], filter = '', limit = 500;
 let sort = { by: 'name', up: true }, grid = localStorage.getItem('painel-grade') === '1', hidden = false;
@@ -35,6 +36,8 @@ function hashPath() {
 const hashQuery = () => new URLSearchParams(location.hash.split('?')[1] || '');
 const searchURL = (dir, text, here) => '#arquivos' + dir.split('/').map(encodeURIComponent).join('/') + '?' + new URLSearchParams({ busca: text, ...(here && { aqui: 1 }) });
 
+// Chamada quando uma unidade de rede entra, sai ou muda.
+function netChanged(path) { places = null; if (path) open(path); else if (cur && units.some((u) => cur === u.dir || cur.startsWith(u.dir + '/'))) open(home); else refresh(); }
 export async function filesPage() {
   // Outra pessoa pode ter entrado sem recarregar a página.
   if (who !== getToken()) { who = getToken(); places = null; admin = false; clip = null; cur = null; }
@@ -47,7 +50,7 @@ export async function filesPage() {
   if (view.get('busca')) return searchPage(path, view.get('busca'), view.has('aqui'));
   if (path !== cur) { cur = path; picked.clear(); filter = ''; limit = 500; }
   let fail = '';
-  const shared = isAdmin ? get('shares').then((r) => r.shares, () => []) : [];
+  const shared = isAdmin ? get('shares').then((r) => r.shares, () => []) : [], mapped = isAdmin ? networkUnits() : [];
   try {
     const r = await get('files' + q({ path }));
     entries = r.entries; writable = r.writable;
@@ -57,7 +60,7 @@ export async function filesPage() {
       if (names.has(n)) { picked.add(n); hidden ||= n[0] === '.'; limit = Math.max(limit, entries.length); setTimeout(() => document.querySelector('.filelist .fr.on')?.scrollIntoView({ block: 'center' }), 100); }
     }
   } catch (e) { fail = e.message; entries = []; writable = false; }
-  shares = await shared;
+  shares = await shared; units = await mapped;
   return page(fail);
 }
 
@@ -98,6 +101,9 @@ function sidebar(now) {
   toggle.input.addEventListener('change', () => { admin = toggle.input.checked; places = null; refresh(); });
   return h('aside', { class: 'places' }, places.map((p) => h('button', { type: 'button', 'aria-current': p.path === now ? 'page' : null, onclick: () => open(p.path), oncontextmenu: (e) => menuAt(e, placeMenu(p)) }, icon(p.icon), h('span', { class: 'cut' }, p.name))),
     h('button', { type: 'button', 'aria-current': now === '?lixeira' ? 'page' : null, onclick: () => { location.hash = '#arquivos/?lixeira'; } }, icon('trash'), h('span', { class: 'cut' }, 'Lixeira')),
+    // As desligadas não estão em places: o servidor não as abre enquanto não voltam.
+    units.filter((u) => !places.some((p) => p.path === u.dir)).map((u) => h('button', { type: 'button', class: 'off', title: u.error || 'Desconectada', onclick: () => networkDialog(netChanged) }, icon('net'), h('span', { class: 'cut' }, u.name), h('span', { class: 'small' }, 'desligada'))),
+    isAdmin && h('button', { type: 'button', onclick: () => (units.length ? networkDialog(netChanged) : mapDrive(null, netChanged)) }, icon(units.length ? 'net' : 'plus'), h('span', { class: 'cut' }, units.length ? 'Unidades de rede' : 'Mapear unidade de rede')),
     isAdmin && h('button', { type: 'button', onclick: sharesDialog }, icon('share'), h('span', { class: 'cut' }, 'Compartilhadas')), isAdmin && h('div', { class: 'admin' }, toggle.el));
 }
 
@@ -143,7 +149,10 @@ function folderMenu(sendFiles, sendDir, redraw) {
     !!clip && ['paste', clip.move ? 'Mover para cá' : 'Colar', () => paste(), ro], ['rows', 'Selecionar tudo', () => { shown().forEach((e) => picked.add(e.name)); redraw(); }], ['restart', 'Atualizar', refresh], null,
     shareItem(cur), ['info', 'Propriedades desta pasta', () => props(cur)]];
 }
-const placeMenu = (p) => [['folder', 'Abrir', () => open(p.path)], shareItem(p.path), ['info', 'Propriedades', () => props(p.path)]];
+const placeMenu = (p) => {
+  const u = units.find((x) => x.dir === p.path);
+  return [['folder', 'Abrir', () => open(p.path)], !u && shareItem(p.path), ['info', 'Propriedades', () => props(p.path)], null, u && ['gear', 'Configurar unidade de rede', () => mapDrive(u, netChanged)], u && ['trash', 'Desconectar', () => removeUnit(u, netChanged), { danger: true }]].filter((x) => x !== undefined);
+};
 
 const selected = () => entries.filter((e) => picked.has(e.name));
 function drawBar(bar, redraw) {

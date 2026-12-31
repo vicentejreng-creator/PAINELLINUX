@@ -11,10 +11,11 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Docker:** ligar, parar, reiniciar, remover e ver logs de qualquer container do servidor, além de imagens e volumes.
 - **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir (com lixeira), buscar em todas as pastas, extrair ZIP, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
 - **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
+- **Unidades de rede:** abrir no painel pastas de outros computadores e NAS, como o "Mapear unidade de rede" do Windows.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
 - **Atualizações:** aviso quando um aplicativo, o painel ou o sistema tem versão nova, com um botão para atualizar cada um.
 - **Ligar e desligar:** desligar ou reiniciar o servidor, na hora ou em um horário marcado.
-- **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco, em dia e hora marcados, e restaurar pela tela.
+- **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco ou para uma unidade de rede, em dia e hora marcados, e restaurar pela tela.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 - **Baias de HDs por USB:** cada HD volta sempre para a mesma pasta, mesmo com as letras trocadas ou com a baia ligada depois do servidor. Dá para ejetar um HD só ou todos juntos.
 - **Avisos no celular:** mensagem por Telegram ou e-mail quando um disco enche ou dá sinais de defeito, ou quando um aplicativo para sozinho.
@@ -91,6 +92,22 @@ no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
 - O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
 - Não abra a porta 445 na internet.
 
+## Unidades de rede
+
+Em **Arquivos**, use **Mapear unidade de rede** (só administradores) e informe o
+endereço da pasta, como `\\192.168.0.10\Fotos`, e o usuário e a senha do outro
+computador. Se não souber o nome da pasta, escreva só o computador e use **Ver as
+pastas deste computador**. A unidade aparece em `/mnt/NOME` e serve também para o
+**Backup** e para os aplicativos.
+
+- Funciona com Windows, NAS, Mac e Linux que compartilhem por SMB 2 ou 3. O SMB 1, antigo e inseguro, não é usado.
+- Ela se conecta sozinha quando o servidor liga e quando o outro computador volta. Os aplicativos ligados que a usam são reiniciados nesse momento.
+- Se o outro computador for desligado, a unidade aparece como desligada, sem atrasar a partida do servidor. Se ele recusar a senha, o painel para de tentar, para não bloquear a conta.
+- Só a conta que mapeou vê os arquivos, a não ser que você marque **Todas as contas deste servidor podem abrir**. Administradores e aplicativos que rodam como root sempre conseguem.
+- Se o número do computador na rede mudar, atualize o endereço em **Configurar**. Reservar um número fixo no roteador evita isso.
+- Excluir manda para a lixeira, em `.Trash-UID`, dentro da própria unidade.
+- A senha fica em `/var/lib/painel-linux/rede/`, que só o root lê, e nunca volta para a tela.
+
 ## Avisos no celular
 
 Em **Ajustes**, **Avisos no celular** (só administradores), conecte o Telegram ou um
@@ -104,12 +121,13 @@ e-mail, escolha o que quer receber e use **Testar**. A tela explica cada passo.
 
 ## Backup
 
-Em **Backup** (só administradores), escolha o disco, as pastas, os aplicativos e o
+Em **Backup** (só administradores), escolha onde guardar (disco interno, externo ou unidade de rede), as pastas, os aplicativos e o
 horário. O disco não é formatado: tudo fica na pasta `painel-backup` dele, e o resto
 do disco não é tocado. Serve em ext4, NTFS e exFAT; em FAT32, arquivos de 4 GB ou mais ficam de fora.
 
 - Cada backup é uma versão completa, mas só o que mudou é copiado. O painel guarda as últimas 7 (ou quantas você escolher) e apaga as mais antigas.
-- O painel só aceita um disco diferente daquele onde as pastas estão. Se o disco estiver conectado e desmontado, ele o monta para a cópia e desmonta no fim.
+- Numa unidade de rede, o outro computador precisa estar ligado no horário. A conta usada precisa poder alterar os arquivos da pasta.
+- O painel só aceita um disco ou computador diferente daquele onde as pastas estão. Se o disco estiver conectado e desmontado, ele o monta para a cópia e desmonta no fim.
 - De cada aplicativo entram o `docker-compose.yml`, a pasta de dados e os volumes. Ele é desligado durante a cópia, porque um banco de dados copiado enquanto grava pode não abrir depois. Pastas de mídia, como a de filmes, não entram sozinhas: acrescente em **Pastas**.
 - O que está na lixeira não entra na cópia das pastas.
 - Se uma pasta sumir ou aparecer vazia (disco desmontado, por exemplo), o painel avisa e mantém a cópia anterior dela.
@@ -150,7 +168,7 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 
 - `/var/lib/painel-linux/apps/NOME/docker-compose.yml`: cada aplicativo, em formato comum do Docker Compose.
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
-- `/mnt/NOME`: discos montados pelo painel.
+- `/mnt/NOME`: discos e unidades de rede montados pelo painel.
 - `/var/lib/painel-linux/backup.json`: a configuração do backup.
 
 ## A lista da loja

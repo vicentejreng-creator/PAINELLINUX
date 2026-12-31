@@ -100,7 +100,7 @@ code{font:.92em ui-monospace,Menlo,Consolas,monospace;background:var(--soft);pad
 .files-admin{margin-bottom:18px}.files{display:grid;grid-template-columns:200px minmax(0,1fr);gap:22px;align-items:start}
 .places{display:grid;gap:2px}.places button{display:flex;gap:10px;align-items:center;border:0;background:none;padding:9px 10px;border-radius:10px;cursor:pointer;text-align:left;min-width:0}
 .places button:hover{background:var(--soft)}.places button[aria-current]{background:var(--panel);font-weight:600;box-shadow:var(--shadow)}
-.places .admin{padding:14px 10px 0;font-size:.9rem}
+.places .off{color:var(--muted)}.places .admin{padding:14px 10px 0;font-size:.9rem}
 .crumbs{gap:2px;min-width:0}.crumb{border:0;background:none;padding:5px 8px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere;color:var(--muted)}
 .crumb:hover{background:var(--soft)}.crumb[aria-current]{color:var(--text);font-weight:600}.crumb+.crumb::before{content:"›";margin-right:10px;color:var(--muted);font-weight:400}
 .tools{flex-wrap:nowrap}.tools input{width:210px!important}
