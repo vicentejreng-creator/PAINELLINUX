@@ -12,6 +12,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
 - **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
+- **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco, em dia e hora marcados, e restaurar pela tela.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
 ## Instalar
@@ -67,6 +68,22 @@ no Windows o endereço mostrado, como `\\192.168.0.9\TESTE`.
 - O painel guarda os compartilhamentos em `/etc/samba/painel-linux.conf` e só acrescenta uma linha ao seu `smb.conf`. Se o Samba foi instalado pelo painel e o `smb.conf` ainda era o original, ele é trocado por um mais simples, sem compartilhar impressoras nem pastas pessoais. A versão anterior fica em `smb.conf.painel-backup`.
 - Não abra a porta 445 na internet.
 
+## Backup
+
+Em **Backup** (só administradores), escolha o disco, as pastas, os aplicativos e o
+horário. O disco não é formatado: tudo fica na pasta `painel-backup` dele, e o resto
+do disco não é tocado. Serve em ext4, NTFS e exFAT; em FAT32, arquivos de 4 GB ou mais ficam de fora.
+
+- Cada backup é uma versão completa, mas só o que mudou é copiado. O painel guarda as últimas 7 (ou quantas você escolher) e apaga as mais antigas.
+- O painel só aceita um disco diferente daquele onde as pastas estão. Se o disco estiver conectado e desmontado, ele o monta para a cópia e desmonta no fim.
+- De cada aplicativo entram o `docker-compose.yml`, a pasta de dados e os volumes. Ele é desligado durante a cópia, porque um banco de dados copiado enquanto grava pode não abrir depois. Pastas de mídia, como a de filmes, não entram sozinhas: acrescente em **Pastas**.
+- Se uma pasta sumir ou aparecer vazia (disco desmontado, por exemplo), o painel avisa e mantém a cópia anterior dela.
+- Se o servidor estava desligado no horário, o backup é feito quando ele ligar.
+- **Restaurar uma pasta** ou um arquivo cria uma cópia ao lado do original ou grava no lugar dele. **Restaurar um aplicativo** troca os dados atuais pelos da versão escolhida.
+- Num servidor novo, instale o painel, conecte o disco e abra **Backup**: as cópias do servidor antigo aparecem lá.
+- As cópias não são criptografadas. Em NTFS e exFAT, que não guardam as permissões do Linux, quem tem conta no servidor consegue abri-las.
+- Os arquivos da cópia mais nova podem ser abertos em qualquer computador, em `painel-backup/SERVIDOR/atual`. Não mude nada ali.
+
 ## Usuários e permissões
 
 O painel não tem contas próprias: usa as contas locais do Linux, e cada uma pode
@@ -96,6 +113,7 @@ O grupo `docker` dá, na prática, poder de root no servidor, dentro ou fora do 
 - `/var/lib/painel-linux/apps/NOME/docker-compose.yml`: cada aplicativo, em formato comum do Docker Compose.
 - `/srv/painel/NOME`: dados dos aplicativos da loja, se você não escolher outra pasta.
 - `/mnt/NOME`: discos montados pelo painel.
+- `/var/lib/painel-linux/backup.json`: a configuração do backup.
 
 ## A lista da loja
 
@@ -124,7 +142,7 @@ O valor `off` desliga a busca. Confira a lista com `go test ./...` antes de publ
 
 ## Desenvolver
 
-Precisa de Go 1.24 ou mais novo, sem outras dependências. O terminal usa o
+Precisa de Go 1.25 ou mais novo, sem outras dependências. O terminal usa o
 [xterm.js](https://xtermjs.org) (licença MIT), incluído em `web/vendor/`.
 
 ```sh

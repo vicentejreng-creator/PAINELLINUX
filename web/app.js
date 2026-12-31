@@ -1,6 +1,7 @@
 import { terminalView, closeTerminal } from './terminal.js';
 import { dashboard } from './dashboard.js';
 import { filesPage } from './files.js';
+import { backupPage } from './backup.js';
 
 // Toda a tela é montada com nós do DOM (nunca innerHTML), porque nomes de
 // containers, discos e logs podem conter qualquer texto.
@@ -28,6 +29,7 @@ const ICONS = {
   archive: 'M4 4h16v5H4zM5 9v11h14V9M10 13h4', upload: 'M12 16V5M7 9l5-5 5 5M5 20h14', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', cut: 'M6 9l12 9M6 15L18 6M6 4a2.500 2.500 0 100 5 2.500 2.500 0 000-5zM6 15a2.500 2.500 0 100 5 2.500 2.500 0 000-5z',
   pencil: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', info: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01', rows: 'M4 6h16M4 12h16M4 18h16', up: 'M12 19V5M6 11l6-6 6 6',
   share: 'M18 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM18 22a3 3 0 100-6 3 3 0 000 6zM8.600 13.500l6.800 4M15.400 6.500l-6.800 4', paste: 'M8 5H5v16h14V5h-3M9 3h6v4H9zM12 10v7M9 14l3 3 3-3',
+  backup: 'M4 12a8 8 0 108-8 8 8 0 00-6.500 3.300M5 3.500V8h4.500M12 8v4.500l3 2',
   term: 'M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h3',
   chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', ram: 'M3 7h18v9H3zM7 10v3M12 10v3M17 10v3M6 16v3M10 16v3M14 16v3M18 16v3',
   book: 'M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', tv: 'M4 7h16v12H4zM8 3l4 4 4-4',
@@ -167,10 +169,10 @@ let route = 'inicio', timer, seq = 0, info = {};
 const PAGES = {
   inicio: ['Início', 'grid', home, 5], loja: ['Loja', 'store', store, 0], docker: ['Docker', 'box', dockerPage, 6],
   arquivos: ['Arquivos', 'folder', filesPage, 0],
-  discos: ['Discos', 'disk', disks, 10], terminal: ['Terminal', 'term', terminal, 0], ajustes: ['Ajustes', 'gear', settings, 0],
+  discos: ['Discos', 'disk', disks, 10], backup: ['Backup', 'backup', backupPage, 5], terminal: ['Terminal', 'term', terminal, 0], ajustes: ['Ajustes', 'gear', settings, 0],
 };
-// Loja e Docker só aparecem para quem tem acesso ao Docker no servidor.
-const allowed = (k) => !!PAGES[k] && (me.docker || !['loja', 'docker'].includes(k));
+// Loja e Docker só aparecem para quem tem acesso ao Docker no servidor, e Backup para administradores.
+const allowed = (k) => !!PAGES[k] && (k !== 'backup' || me.admin) && (me.docker || !['loja', 'docker'].includes(k));
 const view = h('main', { tabindex: '-1' });
 
 function shell() {

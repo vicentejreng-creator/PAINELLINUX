@@ -37,6 +37,7 @@ type server struct {
 	files     *files
 	ports     *ports
 	shares    *shares
+	backup    *backup
 }
 
 func env(key, def string) string {
@@ -97,12 +98,15 @@ func main() {
 	s.files = newFiles(s.auth.user, s.jobs)
 	s.shares = newShares(dataDir, s.files, s.jobs)
 	s.storage.release = s.shares.release
+	s.backup = newBackup(dataDir, s.apps, s.docker, s.storage, s.jobs)
+	s.storage.backingUp = s.backup.uses
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
 	if err := s.ports.open(env("PAINEL_ADDR", ":"+strconv.Itoa(defaultPort))); err != nil {
 		log.Fatal(err)
 	}
+	go s.backup.loop()
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
@@ -276,6 +280,15 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/shares/install", adminUser, s.shares.install)
 	priv("POST /api/shares", adminUser, s.shares.save)
 	priv("DELETE /api/shares/{name}", adminUser, s.shares.remove)
+
+	priv("GET /api/backup", adminUser, s.backup.status)
+	priv("PUT /api/backup", adminUser, s.backup.save)
+	priv("GET /api/backup/apps", adminUser, s.backup.listApps)
+	priv("POST /api/backup/run", adminUser, s.backup.runNow)
+	priv("DELETE /api/backup/run", adminUser, s.backup.stop)
+	priv("GET /api/backup/versions", adminUser, s.backup.versions)
+	priv("GET /api/backup/browse", adminUser, s.backup.browse)
+	priv("POST /api/backup/restore", adminUser, s.backup.restore)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})
