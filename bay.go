@@ -168,10 +168,21 @@ func detach(name string) error {
 // rescan procura discos que a baia não anunciou, como um HD trocado com ela
 // ligada ou um que foi ejetado e continua no lugar.
 func (s *storage) rescan(*http.Request) (any, error) {
+	s.probeReset()
 	if !s.mu.TryLock() {
 		return nil, nil // formatando ou montando: a lista já serve
 	}
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		s.settle()
+	}()
+	// Quem pediu para procurar quer outra tentativa nos discos que não montaram.
+	st := s.loadState()
+	if len(st.Failed) > 0 {
+		maps.DeleteFunc(st.Settled, func(k string, _ bool) bool { return st.Failed[k[strings.LastIndex(k, "|")+1:]] })
+		clear(st.Failed)
+		s.saveState(st)
+	}
 	hosts, _ := filepath.Glob("/sys/class/scsi_host/host*")
 	for _, h := range hosts {
 		where, err := filepath.EvalSymlinks(h)
@@ -192,6 +203,7 @@ func (s *storage) rescan(*http.Request) (any, error) {
 type attachState struct {
 	Boot     string          `json:"boot"`
 	Settled  map[string]bool `json:"settled"`  // conexões já montadas uma vez; não insiste depois
+	Failed   map[string]bool `json:"failed"`   // UUIDs conectados que não montaram
 	Released map[string]bool `json:"released"` // UUIDs desmontados por alguém: a falta deles não é problema
 }
 
@@ -203,7 +215,7 @@ func bootID() string {
 // loadState devolve uma cópia, que saveState põe no lugar.
 func (s *storage) loadState() *attachState {
 	if st := s.att.Load(); st != nil {
-		return &attachState{st.Boot, maps.Clone(st.Settled), maps.Clone(st.Released)}
+		return &attachState{st.Boot, maps.Clone(st.Settled), maps.Clone(st.Failed), maps.Clone(st.Released)}
 	}
 	st := &attachState{}
 	if b, err := os.ReadFile(s.state); err == nil {
@@ -211,6 +223,9 @@ func (s *storage) loadState() *attachState {
 	}
 	if id := bootID(); st.Boot != id || st.Settled == nil {
 		st.Boot, st.Settled = id, map[string]bool{}
+	}
+	if st.Failed == nil {
+		st.Failed = map[string]bool{}
 	}
 	if st.Released == nil {
 		st.Released = map[string]bool{}
@@ -242,21 +257,30 @@ func (s *storage) let(disk, node *blk) {
 	s.saveState(st)
 }
 
-type fstabLine struct{ UUID, Dir string }
+type fstabLine struct {
+	UUID, Dir string
+	Managed   bool // criada pelo painel
+}
 
-// fstabOurs são as montagens automáticas criadas pelo painel.
-func fstabOurs(tab string) (out []fstabLine) {
+// fstabData são as montagens automáticas nas áreas de discos do usuário, criadas
+// pelo painel ou à mão.
+func fstabData(tab string) (out []fstabLine) {
 	for _, l := range strings.Split(tab, "\n") {
-		if u := fstabUUID(l); u != "" && fstabManaged(l) {
-			out = append(out, fstabLine{u, strings.Fields(l)[1]})
+		f := strings.Fields(l)
+		if len(f) < 4 || !strings.HasPrefix(f[0], "UUID=") && !strings.HasPrefix(f[0], "/dev/disk/by-uuid/") {
+			continue
+		}
+		dir := unescapeMount.Replace(f[1])
+		if userMount(dir) && !slices.Contains(strings.Split(f[3], ","), "noauto") {
+			out = append(out, fstabLine{fstabUUID(l), dir, fstabManaged(l)})
 		}
 	}
 	return
 }
 
-func (s *storage) ours() []fstabLine {
+func (s *storage) planned() []fstabLine {
 	b, _ := os.ReadFile(s.fstab)
-	return fstabOurs(string(b))
+	return fstabData(string(b))
 }
 
 // deadMounts são montagens cujo disco não existe mais, porque o cabo foi puxado
@@ -327,7 +351,7 @@ func attachSignature() string {
 	return b.String()
 }
 
-// settle solta as montagens mortas e monta os discos do painel que chegaram.
+// settle solta as montagens mortas e monta os discos do fstab que chegaram.
 // again pede outra tentativa: um HD pode demorar a responder.
 func (s *storage) settle() (again, ran bool) {
 	if !s.mu.TryLock() {
@@ -348,7 +372,7 @@ func (s *storage) settle() (again, ran bool) {
 	if err != nil {
 		return true, true
 	}
-	st, ours, mounted := s.loadState(), s.ours(), mountedByUUID(disks)
+	st, ours, mounted := s.loadState(), s.planned(), mountedByUUID(disks)
 	before, _ := json.Marshal(st)
 	seen := map[string]bool{}
 	for _, d := range disks {
@@ -363,6 +387,7 @@ func (s *storage) settle() (again, ran bool) {
 			seen[key] = true
 			if len(n.mounts()) > 0 {
 				st.Settled[key] = true
+				delete(st.Failed, u)
 				delete(st.Released, u)
 				return
 			}
@@ -378,12 +403,14 @@ func (s *storage) settle() (again, ran bool) {
 				if s.fails[key]++; s.fails[key] < 3 {
 					again = true
 				} else {
-					st.Settled[key] = true
+					st.Settled[key], st.Failed[u] = true, true
+					delete(s.fails, key)
 				}
 				return
 			}
 			mounted[u] = n.Path
 			st.Settled[key] = true
+			delete(st.Failed, u)
 			delete(st.Released, u)
 			log.Printf("discos: %s montado em %s", n.Name, dir)
 			go s.restartUsers(dir)
@@ -448,10 +475,11 @@ func (s *storage) restartUsers(dir string) {
 type absentDisk struct {
 	UUID     string `json:"uuid"`
 	Dir      string `json:"dir"`
+	Managed  bool   `json:"managed"`
 	Released bool   `json:"released"` // foi ejetado ou desmontado por alguém
 }
 
-// absent lista os discos que o painel monta sozinho e que não estão conectados.
+// absent lista os discos com montagem automática que não estão disponíveis.
 func (s *storage) absent() ([]absentDisk, error) {
 	disks, err := s.scan()
 	if err != nil {
@@ -462,9 +490,9 @@ func (s *storage) absent() ([]absentDisk, error) {
 		d.walk(func(n *blk) { here[str(n.UUID)] = true })
 	}
 	st, out := s.loadState(), []absentDisk{}
-	for _, l := range s.ours() {
-		if !here[l.UUID] {
-			out = append(out, absentDisk{l.UUID, l.Dir, st.Released[l.UUID]})
+	for _, l := range s.planned() {
+		if !here[l.UUID] || st.Failed[l.UUID] {
+			out = append(out, absentDisk{l.UUID, l.Dir, l.Managed, st.Released[l.UUID]})
 		}
 	}
 	return out, nil
@@ -483,8 +511,11 @@ func (s *storage) forget(r *http.Request) (any, error) {
 		return nil, err
 	}
 	i := slices.IndexFunc(gone, func(a absentDisk) bool { return a.UUID == in.UUID })
-	if i < 0 {
+	if i < 0 || s.loadState().Failed[in.UUID] {
 		return nil, &httpError{409, "este disco está conectado; atualize a tela"}
+	}
+	if !gone[i].Managed {
+		return nil, bad("esta montagem foi criada à mão em %s; altere por lá", s.fstab)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -510,8 +541,15 @@ func awayFrom(p string, ours []fstabLine, mounts [][2]string) string {
 }
 
 func (s *storage) away(p string) error {
-	if dir := awayFrom(p, s.ours(), mountPoints()); dir != "" {
-		return errors.New("o disco de " + dir + " não está conectado")
+	mounts := mountPoints()
+	if dir := awayFrom(p, s.planned(), mounts); dir != "" {
+		return errors.New("o disco de " + dir + " não está conectado ou não responde")
+	}
+	// Um disco montado por outro programa não está no fstab, mas deixa a pasta vazia.
+	if userMount(p) && !slices.ContainsFunc(mounts, func(m [2]string) bool { return userMount(m[0]) && under(p, m[0]) }) {
+		if es, err := os.ReadDir(p); err == nil && len(es) == 0 {
+			return errors.New("a pasta está vazia e não há disco montado nela")
+		}
 	}
 	return nil
 }
