@@ -27,6 +27,7 @@ type watcher struct {
 	watch   *appWatch
 
 	dockerFails int  // conferências seguidas sem resposta do Docker
+	gone        int  // discos ausentes na última conferência
 	dockerSeen  bool // o Docker já respondeu desde que o painel ligou
 
 	spaceMu, healthMu, appsMu sync.Mutex
@@ -54,6 +55,7 @@ func (w *watcher) run() {
 	go every(5*time.Second, 30*time.Second, w.checkApps)
 	go every(time.Minute, 5*time.Minute, w.checkSpace)
 	go every(2*time.Minute, time.Hour, w.checkHealth)
+	go every(2*time.Minute, 30*time.Second, w.checkGone)
 }
 
 // bytesText escreve tamanhos como a tela: base 1000 e vírgula.
@@ -200,25 +202,28 @@ func (w *watcher) checkHealth() {
 	}
 	present := map[string]bool{}
 	for _, d := range disks {
-		key := "health:" + str(d.Serial)
-		if str(d.Serial) == "" {
-			key = "health:" + d.Name
-		}
-		name := diskTitle(d) + " (" + bytesText(d.Size) + ")"
-		present[key] = true
+		name := diskName(d)
+		present[d.Name] = true
 		v, asleep := readSmart(d, true)
 		if asleep {
 			continue // não acorda o disco só para isso; confere na próxima vez
 		}
 		w.mu.Lock()
 		if v.Supported {
-			delete(w.noHealth, key)
+			delete(w.noHealth, d.Name)
 		} else {
-			w.noHealth[key] = name
+			w.noHealth[d.Name] = name
 		}
 		w.mu.Unlock()
 		if v.Supported {
-			w.alerts.report(alertHealth, judgeHealth(key, name, v))
+			// O número que o lsblk mostra pode ser o da baia, igual para todos os
+			// HDs dela: um HD bom daria por resolvido o defeito do vizinho.
+			key, old := healthKey(d, v)
+			f := judgeHealth(key, name, v)
+			if old != key {
+				f.forget = append(f.forget, old)
+			}
+			w.alerts.report(alertHealth, f)
 		}
 	}
 	w.mu.Lock()
@@ -240,12 +245,92 @@ func (w *watcher) withoutHealth() (out []string) {
 	return
 }
 
+func healthKey(d *blk, v smartView) (key, old string) {
+	old = "health:" + str(d.Serial)
+	if str(d.Serial) == "" {
+		old = "health:" + d.Name
+	}
+	if v.Serial == "" {
+		return old, old
+	}
+	return "health:" + v.Serial, old
+}
+
+// diskName distingue os HDs iguais de uma baia pela pasta em que estão.
+func diskName(d *blk) string {
+	name := diskTitle(d) + " (" + bytesText(d.Size)
+	var dirs []string
+	d.walk(func(n *blk) {
+		for _, m := range n.mounts() {
+			if userMount(m) {
+				dirs = append(dirs, m)
+			}
+		}
+	})
+	if len(dirs) > 0 {
+		name += ", em " + strings.Join(dirs, " e ")
+	}
+	return name + ")"
+}
+
+// ---- discos que sumiram ----
+
+const goneKey = "gone"
+
+// judgeGone faz um aviso só: quando uma baia desliga, somem todos de uma vez.
+func judgeGone(gone []absentDisk, apps []string) (f findings) {
+	if len(gone) == 0 {
+		return findings{ok: []string{goneKey}}
+	}
+	var dirs []string
+	for _, g := range gone {
+		dirs = append(dirs, g.Dir)
+	}
+	p := problem{Key: goneKey, Level: len(gone), Title: "Disco desconectado", Done: "Os discos que faltavam voltaram."}
+	if len(gone) == 1 {
+		p.Text = "O disco de " + dirs[0] + " não está conectado e ninguém o ejetou pelo painel."
+		p.Done = "O disco que faltava voltou."
+	} else {
+		p.Title = fmt.Sprintf("%d discos desconectados", len(gone))
+		p.Text = "Os discos de " + strings.Join(dirs, ", ") + " não estão conectados e ninguém os ejetou pelo painel."
+	}
+	p.Text += " Confira o cabo USB e a energia."
+	if len(apps) > 0 {
+		p.Text += " Aplicativos que usam: " + strings.Join(apps, ", ") + "."
+	}
+	f.bad = []problem{p}
+	return
+}
+
+// checkGone espera duas conferências seguidas: uma baia pode reiniciar sozinha.
+func (w *watcher) checkGone() {
+	all, err := w.storage.absent()
+	if err != nil {
+		return
+	}
+	gone := slices.DeleteFunc(all, func(a absentDisk) bool { return a.Released })
+	if n := len(gone); n > 0 && n != w.gone {
+		w.gone = n
+		return
+	}
+	w.gone = len(gone)
+	var apps []string
+	for _, g := range gone {
+		for _, a := range w.storage.usedBy(g.Dir) {
+			if !slices.Contains(apps, a) {
+				apps = append(apps, a)
+			}
+		}
+	}
+	w.alerts.report(alertHealth, judgeGone(gone, apps))
+}
+
 // smartctl devolve o JSON; o código de saída é um mapa de bits de avisos.
 func smartctl(dev string, args ...string) (out []byte, asleep bool) {
 	// Alguns adaptadores USB travam com esses comandos.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, _ = exec.CommandContext(ctx, "smartctl", append(append([]string{"-j", "-H", "-A"}, args...), dev)...).Output()
+	out, _ = exec.CommandContext(ctx, "smartctl", append(append([]string{"-j", "-i", "-H", "-A"}, args...), dev)...).Output()
 	return out, smartAsleep(out)
 }
 
@@ -286,6 +371,12 @@ func readSmart(d *blk, gentle bool) (v smartView, asleep bool) {
 		out, asleep = smartctl(d.Path, append(args, "-d", "sat")...)
 		if w := parseSmart(out); w.Supported || asleep {
 			v = w
+		}
+		if !v.Supported && !asleep { // alguns circuitos só aceitam o comando curto
+			out, asleep = smartctl(d.Path, append(args, "-d", "sat,12")...)
+			if w := parseSmart(out); w.Supported || asleep {
+				v = w
+			}
 		}
 	}
 	return v, asleep

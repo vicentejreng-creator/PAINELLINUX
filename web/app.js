@@ -371,15 +371,34 @@ async function volumes() {
 
 // ---- discos ----
 async function disks() {
-  const ds = await get('storage');
+  const [ds, gone] = await Promise.all([get('storage'), get('storage/absent')]);
+  taken = new Set([...gone.map((g) => g.dir), ...ds.flatMap((d) => d.parts.flatMap((p) => p.mounts))]);
+  // Os HDs de uma baia dividem a mesma porta USB e aparecem juntos.
+  const ports = [...new Set(ds.filter((d) => d.external && d.port).map((d) => d.port))].filter((p) => ds.filter((d) => d.port === p).length > 1);
+  const bay = (port) => {
+    const list = ds.filter((d) => d.port === port);
+    return h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('b', {}, `${list.length} discos na mesma porta USB`),
+      me.admin && !list.some((d) => d.locked) && btn('Ejetar todos', () => confirmar('Ejetar todos os discos desta porta?', `Serão desligados: ${list.map(where).join('; ')}.`, 'Ejetar todos', async () => { await post('storage/eject', { disk: list[0].name, id: list[0].id, all: true }); toast('Pode desconectar'); }))), list.map(diskCard));
+  };
+  const outside = ds.filter((d) => d.external), alone = outside.filter((d) => !ports.includes(d.port));
   const group = (title, list, empty) => h('section', { class: 'stack', style: { marginBottom: '28px' } }, h('h2', {}, title), list.length ? list.map(diskCard) : h('p', { class: 'muted' }, empty));
-  return [head('Discos', me.admin ? 'Monte, formate e acompanhe os discos do servidor.' : `Só para consulta: ${me.user} não tem sudo neste servidor.`, btn('Procurar discos', refresh)), group('Internos', ds.filter((d) => !d.external), 'Nenhum disco interno encontrado.'), group('Externos', ds.filter((d) => d.external), 'Nenhum disco externo. Conecte um disco USB e ele aparece aqui em alguns segundos.')];
+  return [head('Discos', me.admin ? 'Monte, formate e acompanhe os discos do servidor.' : `Só para consulta: ${me.user} não tem sudo neste servidor.`, btn('Procurar discos', act(() => me.admin && post('storage/rescan'), 'Lista de discos atualizada'))), group('Internos', ds.filter((d) => !d.external), 'Nenhum disco interno encontrado.'), h('section', { class: 'stack', style: { marginBottom: '28px' } }, h('h2', {}, 'Externos'), ports.map(bay), alone.map(diskCard), !outside.length && h('p', { class: 'muted' }, 'Nenhum disco externo. Conecte um disco USB e ele aparece aqui em alguns segundos.')),
+    gone.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Desconectados'), h('div', { class: 'card' }, h('p', { class: 'small muted' }, 'Quando voltarem, serão montados sozinhos nas mesmas pastas.'), gone.map((g) => h('div', { class: 'item' }, h('div', {}, h('b', { class: 'wrap' }, g.dir), h('div', { class: 'facts' }, h('span', {}, g.released ? 'ejetado ou desmontado' : 'saiu sem ser ejetado'))),
+      me.admin && btn('Esquecer', () => confirmar(`Esquecer o disco de ${g.dir}?`, 'Ele deixa de ser montado sozinho. Os arquivos dele não são apagados.', 'Esquecer', () => post('storage/forget', { uuid: g.uuid })))))))];
 }
+let taken = new Set(); // pastas de discos, inclusive dos desconectados
+function freeName(base) {
+  const ok = (n) => !taken.has('/mnt/' + n);
+  if (ok(base)) return base;
+  let i = 2; while (!ok(base + i)) i++;
+  return base + i;
+}
+const where = (d) => `${d.parts.flatMap((p) => p.mounts)[0] || d.parts.map((p) => p.label).find(Boolean) || d.name} (${size(d.size)})`;
 function diskCard(d) {
   const kind = d.tran === 'nvme' ? 'SSD NVMe' : d.tran === 'usb' ? 'USB' : d.ssd ? 'SSD' : 'HD';
   return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('div', { class: 'row', style: { flexWrap: 'nowrap', minWidth: 0 } }, h('div', { class: 'tile s', style: { background: d.external ? '#b0772a' : '#3c6f86' } }, icon(d.external ? 'usb' : 'disk')),
     h('div', { style: { minWidth: 0 } }, h('h3', { class: 'wrap' }, d.model || 'Disco ' + d.name), h('div', { class: 'facts' }, h('span', { class: 'num' }, size(d.size)), h('span', {}, kind), h('span', {}, d.name), d.ro && h('span', {}, 'somente leitura')))),
-  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), me.admin && btn('Saúde', () => smart(d)), me.admin && d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name }), 'Pode desconectar o disco')), me.admin && !d.locked && !d.ro && btn('Formatar', () => format(d), 'danger'))),
+  h('div', { class: 'row' }, d.system && h('span', { class: 'pill sys' }, 'Sistema'), me.admin && btn('Saúde', () => smart(d)), me.admin && d.tran === 'usb' && !d.locked && btn('Ejetar', act(() => post('storage/eject', { disk: d.name, id: d.id }), 'Pode desconectar o disco')), me.admin && !d.locked && !d.ro && btn('Formatar', () => format(d), 'danger'))),
   d.locked && h('p', { class: 'small muted', style: { marginTop: '10px' } }, `Protegido contra formatação: ${d.locked}.`),
   h('div', { style: { marginTop: '10px' } }, d.parts.length ? d.parts.map((p) => part(d, p)) : h('p', { class: 'muted' }, 'Sem partições.' + (me.admin ? ' Formate para começar a usar.' : ''))));
 }
@@ -389,21 +408,21 @@ function part(d, p) {
     p.total > 0 && [meter(pct(p.used, p.used + p.free), 'Espaço usado'), h('span', { class: 'small muted num' }, `${size(p.used)} usados, ${size(p.free)} livres`)]),
   me.admin && h('div', { class: 'row' }, p.canMount && btn('Montar', () => mount(d, p), 'main'),
     p.canUnmount && p.uuid && (!p.auto || p.managed) && btn(p.auto ? 'Não montar ao ligar' : 'Montar ao ligar', act(() => post('storage/automount', { part: p.name, uuid: p.uuid, on: !p.auto }), 'Configuração salva')),
-    p.canUnmount && btn('Desmontar', act(() => post('storage/unmount', { part: p.name }), 'Volume desmontado'))));
+    p.canUnmount && btn('Desmontar', act(() => post('storage/unmount', { part: p.name, uuid: p.uuid }), 'Volume desmontado'))));
 }
 const slug = (s) => s.normalize('NFD').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 function mount(d, p) {
-  const f = field('Nome da pasta', { value: slug(p.label) || p.name, required: true, pattern: '[A-Za-z0-9][A-Za-z0-9_\\-]*' }, 'O conteúdo do disco aparece em /mnt/ seguido deste nome.'), a = check('Montar sempre que o servidor ligar', true);
+  const f = field('Nome da pasta', { value: freeName(slug(p.label) || 'hd'), required: true, pattern: '[A-Za-z0-9][A-Za-z0-9_\\-]*' }, 'O conteúdo do disco aparece em /mnt/ seguido deste nome.'), a = check('Montar sempre que o servidor ligar', true);
   modal({ title: `Montar ${p.label || p.name}`, body: h('div', { class: 'stack' }, f.el, a.el), action: 'Montar', onsubmit: async () => { const r = await post('storage/mount', { part: p.name, uuid: p.uuid, folder: f.input.value, auto: a.input.checked }); toast('Montado em ' + r.path); } });
 }
 function format(d) {
   const fs = field('Formato', { tag: 'select', options: [['ext4', 'ext4: melhor para ficar neste servidor'], ['exfat', 'exFAT: também abre no Windows e no Mac'], ['ntfs', 'NTFS: padrão do Windows']], value: 'ext4' });
-  const label = field('Nome do disco', { required: true, maxlength: 11, pattern: '[A-Za-z0-9][A-Za-z0-9_\\-]*', value: d.external ? 'externo' : 'dados' }, 'Até 11 letras, sem acento nem espaço.');
+  const label = field('Nome do disco', { required: true, maxlength: 11, pattern: '[A-Za-z0-9][A-Za-z0-9_\\-]*', value: freeName(d.external ? 'externo' : 'dados') }, 'Até 11 letras, sem acento nem espaço.');
   const conf = field(`Digite ${d.name} para confirmar`, { required: true, pattern: d.name.replace(/[^\w]/g, '\\$&') }), m = check('Montar depois de formatar e sempre que o servidor ligar', true);
   modal({
     title: 'Formatar disco', danger: true, action: 'Apagar tudo e formatar', body: h('div', { class: 'stack' },
       h('p', { class: 'note bad' }, `Tudo em ${d.model || d.name} (${size(d.size)}, ${d.name}${d.serial ? ', série ' + d.serial : ''}) será apagado para sempre${d.parts.length ? ': ' + d.parts.map((p) => p.label || p.name).join(', ') : ''}.`), fs.el, label.el, m.el, conf.el),
-    onsubmit: async () => follow(await post('storage/format', { disk: d.name, confirm: conf.input.value, fs: fs.input.value, label: label.input.value, size: d.size, serial: d.serial, mount: m.input.checked }), 'Disco formatado.'),
+    onsubmit: async () => follow(await post('storage/format', { disk: d.name, confirm: conf.input.value, fs: fs.input.value, label: label.input.value, id: d.id, mount: m.input.checked }), 'Disco formatado.'),
   });
 }
 async function smart(d) {
@@ -415,6 +434,7 @@ async function smart(d) {
     const bad = !s.passed, risk = s.realloc > 0 || s.pending > 0 || s.wear >= 90;
     const line = (k, v) => h('div', { class: 'row between' }, h('span', { class: 'muted' }, k), h('b', { class: 'num' }, v));
     box.replaceChildren(h('p', { class: 'note' + (bad ? ' bad' : risk ? ' warn' : '') }, bad ? 'O próprio disco avisa que está falhando. Copie seus dados agora.' : risk ? 'O disco funciona, mas tem sinais de desgaste. Mantenha um backup.' : 'O disco não relata problemas.'),
+      s.model && line('Modelo do HD', s.model), s.serial && line('Número de série do HD', s.serial),
       s.temp > 0 && line('Temperatura', s.temp + ' °C'), s.hours > 0 && line('Tempo ligado', s.hours.toLocaleString('pt-BR') + ' horas'), d.tran === 'nvme' && line('Vida útil consumida', s.wear + '%'), d.tran !== 'nvme' && [line('Setores realocados', s.realloc), line('Setores pendentes', s.pending)].flat());
     [...box.childNodes].forEach((n) => n.nodeType === 3 && n.remove());
   } catch (e) { box.replaceChildren(h('p', { class: 'note bad' }, e.message)); }

@@ -895,6 +895,14 @@ func (b *backup) run(ctx context.Context, j *job, c bkConfig) (v *bkVersion, err
 			r.v.Titles[n] = b.apps.meta(n).Title
 			u.roots, _, u.err = b.appRoots(n, c.Disk, disks)
 		}
+		for _, x := range u.roots {
+			if u.err == nil {
+				u.err = b.storage.away(x.Path)
+			}
+		}
+		if u.err != nil {
+			u.roots = nil
+		}
 		if u.err != nil && r.prev != nil {
 			// Mantém o que já existe deste aplicativo no backup.
 			u.roots = nil
@@ -911,6 +919,8 @@ func (b *backup) run(ctx context.Context, j *job, c bkConfig) (v *bkVersion, err
 		u := unit{roots: []bkRoot{{Path: f, Store: path.Join(bkFolders, safePath(f))}}}
 		if sameDisk(disks, f, c.Disk) {
 			u.err = errors.New("esta pasta fica no próprio disco de backup")
+		} else {
+			u.err = b.storage.away(f)
 		}
 		units = append(units, u)
 	}

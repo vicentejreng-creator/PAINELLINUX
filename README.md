@@ -16,6 +16,7 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Ligar e desligar:** desligar ou reiniciar o servidor, na hora ou em um horário marcado.
 - **Backup:** copiar as pastas escolhidas e os aplicativos para outro disco, em dia e hora marcados, e restaurar pela tela.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
+- **Baias de HDs por USB:** cada HD volta sempre para a mesma pasta, mesmo com as letras trocadas ou com a baia ligada depois do servidor. Dá para ejetar um HD só ou todos juntos.
 - **Avisos no celular:** mensagem por Telegram ou e-mail quando um disco enche ou dá sinais de defeito, ou quando um aplicativo para sozinho.
 
 ## Instalar

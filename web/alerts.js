@@ -6,7 +6,7 @@ const when = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month:
 
 const KINDS = [
   ['space', 'Disco enchendo', 'Quando um disco interno ou externo passar do limite abaixo, e de novo se quase acabar o espaço.'],
-  ['health', 'Disco com defeito', 'Quando um disco der sinais de falha, enquanto ainda dá para copiar os arquivos.'],
+  ['health', 'Disco com defeito', 'Quando um disco der sinais de falha, enquanto ainda dá para copiar os arquivos, ou se desconectar sem ser ejetado.'],
   ['apps', 'Aplicativo parado', 'Quando um aplicativo parar sozinho. Se alguém o parar, não há aviso.'],
   ['backup', 'Falha no backup automático', 'Quando um backup agendado não terminar ou deixar algum arquivo de fora.'],
 ];

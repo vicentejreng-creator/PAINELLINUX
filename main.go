@@ -101,7 +101,7 @@ func main() {
 	s := &server{auth: newAuth(), terminals: newTerminals(), docker: newDocker(env("PAINEL_DOCKER_SOCKET", "/var/run/docker.sock")), jobs: newJobs(), system: newSystem()}
 	s.apps = &apps{dir: filepath.Join(dataDir, "apps"), jobs: s.jobs, docker: s.docker, busy: map[string]bool{}}
 	s.catalog = newCatalog(filepath.Join(dataDir, "catalog.json"), env("PAINEL_CATALOG_URL", defaultCatalogURL))
-	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
+	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs, state: filepath.Join(dataDir, "discos.json"), busy: s.apps.working}
 
 	s.files = newFiles(s.auth.user, s.jobs)
 	s.shares = newShares(dataDir, s.files, s.jobs)
@@ -119,6 +119,7 @@ func main() {
 	s.backup = newBackup(dataDir, s.apps, s.docker, s.storage, s.jobs)
 	s.storage.backingUp = s.backup.uses
 	s.backup.notify = s.alerts.notify
+	go s.storage.follow()
 	s.backup.updating = func() bool { return s.updates.task().State == "running" }
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
@@ -279,6 +280,9 @@ func (s *server) routes() http.Handler {
 	priv("POST /api/storage/automount", adminUser, s.storage.automount)
 	priv("POST /api/storage/format", adminUser, s.storage.format)
 	priv("POST /api/storage/eject", adminUser, s.storage.eject)
+	priv("POST /api/storage/rescan", adminUser, s.storage.rescan)
+	priv("GET /api/storage/absent", anyUser, s.storage.absentView)
+	priv("POST /api/storage/forget", adminUser, s.storage.forget)
 
 	priv("GET /api/files/places", anyUser, s.files.places)
 	priv("GET /api/files", anyUser, s.files.list)
