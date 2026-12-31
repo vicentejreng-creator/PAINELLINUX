@@ -249,7 +249,8 @@ async function props(path) {
 
 // ---- compartilhar na rede ----
 let server = location.hostname;
-if (!/^[a-z0-9.-]+$/i.test(server) || server === 'localhost') get('system').then((s) => { server = s.ips?.find((i) => !i.includes(':')) || s.hostname; }, () => {});
+// O app.js ainda está carregando neste ponto, por isso a consulta fica para depois.
+if (!/^[a-z0-9.-]+$/i.test(server) || server === 'localhost') setTimeout(() => getToken() && get('system').then((s) => { server = s.ips?.find((i) => !i.includes(':')) || s.hostname; }, () => {}));
 const address = (name) => `\\\\${server}\\${name}`;
 function copyBox(text, label = 'Endereço') {
   const i = h('input', { readonly: true, value: text, 'aria-label': label, onfocus: () => i.select() });
