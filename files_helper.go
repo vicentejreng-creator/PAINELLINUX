@@ -46,6 +46,9 @@ type fileReq struct {
 	Size     int64    `json:"size,omitempty"`
 	Mode     uint32   `json:"mode,omitempty"`
 	MTime    string   `json:"mtime,omitempty"`
+	Forever  bool     `json:"forever,omitempty"` // excluir sem passar pela lixeira
+	All      bool     `json:"all,omitempty"`     // a lixeira inteira
+	Hidden   bool     `json:"hidden,omitempty"`
 }
 
 type fileRes struct {
@@ -214,7 +217,23 @@ func runFileOp(q fileReq, in io.Reader, out io.Writer) (any, *os.File, error) {
 	case "transfer":
 		err = transfer(q, out)
 	case "delete":
-		err = deleteAll(q.Paths, out)
+		if q.Forever {
+			err = deleteAll(q.Paths, out)
+		} else {
+			err = trashAll(q.Paths, q.Home, out)
+		}
+	case "trash-prepare":
+		v, err = trashPrepare(q.Paths, q.Home)
+	case "trash-list":
+		v, err = trashList(q.Home)
+	case "trash-restore":
+		err = trashRestore(q, out)
+	case "trash-purge":
+		err = trashPurge(q, out)
+	case "search":
+		err = searchFiles(q, out)
+	case "unzip":
+		err = unzipFile(q.Path, out)
 	case "zip":
 		err = zipAll(q.Paths, out)
 	default:
