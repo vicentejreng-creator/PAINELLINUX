@@ -119,7 +119,7 @@ func (u *linuxUser) canLogin() error {
 	}
 	switch ee.ExitCode() {
 	case 12, 27: // PAM_NEW_AUTHTOK_REQD, PAM_AUTHTOK_EXPIRED
-		return &httpError{403, "a senha desta conta venceu; troque no servidor com o comando passwd"}
+		return &httpError{403, "a senha desta conta venceu; peça a um administrador para trocá-la em Ajustes, ou use o comando passwd no servidor"}
 	case 13: // PAM_ACCT_EXPIRED
 		return &httpError{403, "esta conta do Linux está vencida"}
 	}
