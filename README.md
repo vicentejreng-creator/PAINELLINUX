@@ -12,6 +12,8 @@ banco de dados, para processadores amd64, arm64 e armhf.
 - **Arquivos:** navegar, enviar (arrastando ou por botão), baixar, editar textos, copiar, mover, renomear, excluir, mudar permissões e abrir fotos, vídeos, músicas e PDF. Cada pessoa vê e altera só o que o usuário Linux dela pode; quem tem sudo pode ligar o modo administrador. O botão direito (ou o botão `⋯`) abre as opções de cada item, com as propriedades.
 - **Compartilhar na rede:** abrir uma pasta do servidor no Windows, Mac ou Linux, com usuário e senha.
 - **Terminal:** um terminal do servidor no navegador, aberto como o usuário que entrou, sem precisar de um servidor SSH.
+- **Atualizações:** aviso quando um aplicativo, o painel ou o sistema tem versão nova, com um botão para atualizar cada um.
+- **Ligar e desligar:** desligar ou reiniciar o servidor, na hora ou em um horário marcado.
 - **Discos:** montar, desmontar, formatar (ext4, exFAT, NTFS), ejetar USB, montar ao ligar e ver a saúde (SMART).
 
 ## Instalar
@@ -52,6 +54,19 @@ porta antiga.
 Se outro programa ocupar a porta escolhida, o painel abre na 8088 (ou na próxima
 livre) e avisa em Ajustes. O Nginx Proxy Manager precisa da porta 80: antes de
 instalá-lo, mude a do painel.
+
+## Atualizar, desligar e reiniciar
+
+Tudo fica em **Ajustes**, só para administradores. O painel procura novidades duas
+vezes por dia, e o botão **Procurar agora** faz isso na hora.
+
+- **Aplicativos:** os que têm versão nova mostram **Versão nova** na tela Início. O painel compara a imagem em uso com a publicada na mesma etiqueta (`latest`, por exemplo), sem baixar nada. Trocar de etiqueta, como de `postgres:16` para `postgres:17`, continua sendo uma edição do docker-compose. Imagens de registros com senha não são conferidas.
+- **Sistema:** o botão faz o mesmo que `apt upgrade`: não remove programas e mantém as configurações que você mudou. Passar para uma nova edição do Debian (da 13 para a 14) não é feito pelo painel.
+- **Painel:** baixa a última versão publicada neste repositório, confere o arquivo e instala. Se o programa novo não ficar de pé, o anterior volta sozinho.
+- A atualização roda fora do painel e continua se você fechar a página. O registro fica em `/var/lib/painel-linux/atualizacao/registro`.
+- O horário marcado vale uma vez. Se o servidor reiniciar antes, ele é esquecido. `sudo shutdown -c` também cancela.
+
+Para desligar a busca de versões do painel, use `PAINEL_UPDATE_URL=off` em `/etc/default/painel-linux`.
 
 ## Compartilhar pastas na rede
 
@@ -121,6 +136,14 @@ em duas etapas.
 
 Para usar outra lista, defina `PAINEL_CATALOG_URL` em `/etc/default/painel-linux`.
 O valor `off` desliga a busca. Confira a lista com `go test ./...` antes de publicar.
+
+## Publicar uma versão
+
+O botão de atualizar o painel usa a última *release* do GitHub que não seja rascunho
+nem prévia. Crie uma com a etiqueta `vVERSAO` (por exemplo, `v0.6.0`) e anexe os três
+arquivos `painel-linux_VERSAO_*.deb` de `dist/`, sem mudar os nomes. O texto da release
+aparece no painel em **O que mudou**. Quem pode publicar ali pode instalar programas
+em todos os servidores com o painel, então proteja a conta.
 
 ## Desenvolver
 
