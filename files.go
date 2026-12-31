@@ -173,6 +173,12 @@ func (f *files) places(r *http.Request) (any, error) { return f.simple(r, fileRe
 func (f *files) list(r *http.Request) (any, error) {
 	return f.simple(r, fileReq{Op: "list", Path: needPath(r.URL.Query().Get("path"))})
 }
+func (f *files) entry(r *http.Request) (any, error) {
+	return f.simple(r, fileReq{Op: "entry", Path: needPath(r.URL.Query().Get("path"))})
+}
+func (f *files) usage(r *http.Request) (any, error) {
+	return f.simple(r, fileReq{Op: "usage", Path: needPath(r.URL.Query().Get("path"))})
+}
 func (f *files) text(r *http.Request) (any, error) {
 	return f.simple(r, fileReq{Op: "text", Path: needPath(r.URL.Query().Get("path"))})
 }

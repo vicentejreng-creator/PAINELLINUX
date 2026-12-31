@@ -36,6 +36,7 @@ type server struct {
 	system    *system
 	files     *files
 	ports     *ports
+	shares    *shares
 }
 
 func env(key, def string) string {
@@ -94,6 +95,8 @@ func main() {
 	s.storage = &storage{fstab: env("PAINEL_FSTAB", "/etc/fstab"), allowLoop: os.Getenv("PAINEL_ALLOW_LOOP") == "1", docker: s.docker, jobs: s.jobs}
 
 	s.files = newFiles(s.auth.user, s.jobs)
+	s.shares = newShares(dataDir, s.files, s.jobs)
+	s.storage.release = s.shares.release
 
 	s.ports = newPorts(s.auth, s.apps, confFile, dataDir)
 	s.apps.panelPort = s.ports.current
@@ -254,6 +257,8 @@ func (s *server) routes() http.Handler {
 
 	priv("GET /api/files/places", anyUser, s.files.places)
 	priv("GET /api/files", anyUser, s.files.list)
+	priv("GET /api/files/entry", anyUser, s.files.entry)
+	priv("GET /api/files/usage", anyUser, s.files.usage)
 	priv("GET /api/files/text", anyUser, s.files.text)
 	priv("POST /api/files/mkdir", anyUser, s.files.change("mkdir"))
 	priv("POST /api/files/rename", anyUser, s.files.change("rename"))
@@ -265,6 +270,12 @@ func (s *server) routes() http.Handler {
 	// Links, imagens e vídeos não enviam o token: aqui vale o ticket, que só
 	// quem tem sessão consegue e que confere a sessão de novo a cada uso.
 	mux.HandleFunc("GET /api/files/raw/{ticket}/{name}", s.files.raw)
+
+	priv("GET /api/shares", adminUser, s.shares.list)
+	priv("GET /api/shares/options", adminUser, s.shares.options)
+	priv("POST /api/shares/install", adminUser, s.shares.install)
+	priv("POST /api/shares", adminUser, s.shares.save)
+	priv("DELETE /api/shares/{name}", adminUser, s.shares.remove)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "rota não encontrada"})
