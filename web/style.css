@@ -1,13 +1,13 @@
 :root{
-  --bg:#e9eff0;--panel:#fff;--soft:#f1f5f5;--line:#d5dfe0;--text:#15292c;--muted:#56696c;
-  --accent:#0f6f6a;--accent-text:#fff;--accent-soft:#d9ecea;--ok:#23794a;--warn:#8f5a00;--bad:#b3322a;--bad-soft:#fae5e2;--warn-soft:#fbefd6;
+  --bg:#e9eff0;--panel:#fff;--soft:#f1f5f5;--line:#d5dfe0;--text:#152636;--muted:#556779;
+  --accent:#1660b0;--accent-text:#fff;--accent-soft:#dbe8f8;--ok:#23794a;--warn:#8f5a00;--bad:#b3322a;--bad-soft:#fae5e2;--warn-soft:#fbefd6;
   --shadow:0 1px 2px #14303412,0 6px 20px #1430340d;--radius:14px;
   font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:var(--text);background:var(--bg)
 }
 :root{color-scheme:light}
 :root:not([data-theme=light]){color-scheme:dark;
-  --bg:#0e181a;--panel:#172427;--soft:#1f2f32;--line:#2d4145;--text:#e4eeee;--muted:#9cb0b2;
-  --accent:#4fbdb3;--accent-text:#06201e;--accent-soft:#1c3f3d;--ok:#66c791;--warn:#e5b252;--bad:#f08a80;--bad-soft:#40211f;--warn-soft:#3a2e15;--shadow:none
+  --bg:#0e181a;--panel:#172427;--soft:#1f2f32;--line:#2d4145;--text:#e6edf5;--muted:#9fb0c2;
+  --accent:#6cb2f7;--accent-text:#06182b;--accent-soft:#1b3853;--ok:#66c791;--warn:#e5b252;--bad:#f08a80;--bad-soft:#40211f;--warn-soft:#3a2e15;--shadow:none
 }
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;min-height:100vh}
@@ -73,7 +73,7 @@ input:not([type=checkbox],[type=radio]),select,textarea{width:100%;padding:9px 1
 textarea,pre{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 textarea{min-height:320px;resize:vertical;white-space:pre;overflow:auto}
 label.c{display:flex;gap:10px;align-items:flex-start}label.c input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent);flex:none}
-pre{margin:0;background:#0d1719;color:#d5e3e3;padding:14px;border-radius:10px;overflow:auto;max-height:50vh;min-height:120px;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{margin:0;background:#0d1719;color:#d6e1ec;padding:14px;border-radius:10px;overflow:auto;max-height:50vh;min-height:120px;white-space:pre-wrap;overflow-wrap:anywhere}
 summary{cursor:pointer;font-weight:550}
 
 .term{height:calc(100dvh - 170px);min-height:260px;background:#0d1719;border-radius:var(--radius);padding:12px;overflow:hidden}

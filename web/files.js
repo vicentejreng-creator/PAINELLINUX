@@ -9,7 +9,7 @@ const KINDS = {
 };
 const KIND = new Map(Object.entries(KINDS).flatMap(([k, v]) => v[2].split(' ').map((e) => [e, k])));
 const kindOf = (e) => (e.type === 'dir' ? 'dir' : e.type !== 'file' ? 'other' : KIND.get(e.name.toLowerCase().split('.').pop()) || 'other');
-const LOOK = (k) => (k === 'dir' ? ['folder', '#0f6f6a'] : KINDS[k] || ['file', '#56696c']);
+const LOOK = (k) => (k === 'dir' ? ['folder', 'var(--accent)'] : KINDS[k] || ['file', '#56696c']);
 
 let shares = [], account = '';
 let places = null, home = '/', isAdmin = false, admin = false, who = null;
